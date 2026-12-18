@@ -153,3 +153,15 @@ class RemediationGatesTests(unittest.TestCase):
             security.write(after / 'summary.json', {'status': 'incomplete'})
             with self.assertRaises(RuntimeError):
                 security.verify(NS(output=str(before), after=str(after)))
+
+
+class PublicSummaryTests(unittest.TestCase):
+    def test_public_summary_contains_only_fixed_labels_and_integer_counts(self):
+        text = security.summary_text({'status': 'incomplete', 'counts': {'HIGH': 4, 'SECRET': 2,
+            '<synthetic-raw-match>': 9}, 'errors': ['<synthetic-private-diagnostic>']})
+        self.assertIn('High: 4', text)
+        self.assertIn('Credential detections: 2', text)
+        self.assertIn('Incomplete checks: 1', text)
+        self.assertNotIn('<synthetic-', text)
+        with self.assertRaises(ValueError):
+            security.summary_text({'status': 'findings', 'counts': {'HIGH': '<synthetic-match>'}, 'errors': []})

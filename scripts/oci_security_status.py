@@ -22,6 +22,12 @@ def collect(env, config, signer):
     instance = compute.get_instance(instance_id).data
     if instance.compartment_id != compartment or instance.lifecycle_state != 'RUNNING' or not instance.instance_options.are_legacy_imds_endpoints_disabled:
         raise RuntimeError('VM identity, state or metadata security failed')
+    platform_pin = json.loads(Path('security/platform.json').read_text())
+    platform_image = compute.get_image(instance.source_details.image_id).data
+    if (platform_image.display_name != platform_pin['oci_image_display_name']
+            or platform_image.operating_system != platform_pin['oci_os']
+            or platform_image.operating_system_version != platform_pin['oci_os_version']):
+        raise RuntimeError('Actual platform image differs from the reviewed pin')
     storage = oci.object_storage.ObjectStorageClient(config, signer=signer)
     namespace = storage.get_namespace().data
     bucket = require(env, 'OCI_STATE_BUCKET_NAME')
@@ -76,6 +82,7 @@ def collect(env, config, signer):
     status['osmh'] = {'status': managed.status, 'reboot_pending': managed.is_reboot_required,
                       'last_update_status': update.status, 'last_update_finished': str(update.time_finished),
                       'next_execution': str(job.time_next_execution), 'recurring_rule': job.recurring_rule}
+    status['platform_image'] = platform_image.display_name
     Path(env['RUNNER_TEMP'], 'live-security.json').write_text(json.dumps(status, indent=2))
     # Persist sanitized evidence before making health/freshness assertions.
     if update.compartment_id != compartment or update.initiator_id != job.id or update.operation_type != 'UPDATE_ALL_PACKAGES' or update.status != 'SUCCEEDED' or not update.time_finished:

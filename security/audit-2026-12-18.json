@@ -7748,7 +7748,7 @@
     "production_new_installer_tested": false,
     "terraform_cli": "1.17.3",
     "terraform_tests": 22,
-    "unit_tests": 136
+    "unit_tests": 138
   },
   "vendor_ruby": {
     "advisory": "https://www.ruby-lang.org/en/news/2026/11/18/multiple-vulnerabilities-in-regexp-and-string/",

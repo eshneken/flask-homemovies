@@ -148,6 +148,25 @@ def redact(document):
     return document
 
 
+def summary_text(state):
+    """Public summaries contain fixed labels and numeric counters, never matches."""
+    labels = {'CRITICAL': 'Critical', 'HIGH': 'High', 'MEDIUM': 'Medium', 'LOW': 'Low',
+              'UNKNOWN': 'Unknown', 'SECRET': 'Credential detections',
+              'HOST_VENDOR_HIGH': 'Vendor runtime findings', 'DEPENDENCY_ADVISORIES': 'Dependency advisories'}
+    status = {'incomplete': 'incomplete', 'findings': 'findings', 'clean': 'clean'}[state['status']]
+    lines = ['# Security audit', '', 'Status: **' + status + '**', '']
+    # Construct each count from numeric digits only. Do not serialize arbitrary
+    # scanner fields or inferred sensitive-data labels into Actions annotations.
+    for key, label in labels.items():
+        count = int(state['counts'].get(key, 0))
+        if count:
+            lines.append('- ' + label + ': ' + str(count))
+    if state['errors']:
+        lines += ['', 'Incomplete checks: ' + str(len(state['errors'])) + '; inspect the redacted summary.json.']
+    lines += ['', 'Image 0 is the reviewed live snapshot. The protected live-monitor job reports current host observation. No cloud changes or deployment performed.', '']
+    return '\n'.join(lines)
+
+
 def caddy_bom(status):
     """Convert the actual binary's public Go build inventory into scanner input."""
     components = []
@@ -236,6 +255,7 @@ def scan(args):
             operator = directory / 'operator-tools'
             operator.mkdir(exist_ok=True)
             terraform = install_terraform(operator)
+            shutil.copyfile(tool, operator / 'trivy')
             with (directory / 'operator-tools-init.log').open('w') as log:
                 call([terraform, '-chdir=infra/application', 'init', '-backend=false', '-input=false', '-lockfile=readonly'], stdout=log, stderr=subprocess.STDOUT)
             providers = list((ROOT / 'infra/application/.terraform/providers').glob('**/terraform-provider-oci*'))
@@ -302,10 +322,7 @@ def scan(args):
     if not state['errors']:
         state['status'] = 'findings' if any(state['counts'].values()) else 'clean'
     write(directory / 'summary.json', state)
-    summary = '# Security audit\n\nStatus: **' + state['status'] + '**\n\n'
-    summary += '\n'.join('- ' + key + ': ' + str(value) for key, value in sorted(state['counts'].items()))
-    summary += '\n\n' + '\n'.join('- Incomplete: ' + error for error in state['errors'])
-    summary += '\n\nImage 0 is the reviewed live snapshot; current host observation is reported by the separate protected live-monitor job. No cloud changes or deployments are performed.\n'
+    summary = summary_text(state)
     (directory / 'summary.md').write_text(summary)
     if os.environ.get('GITHUB_STEP_SUMMARY'):
         with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as stream:
@@ -408,6 +425,11 @@ def verify(args):
     if (directory / 'live-caddy.json').exists():
         previous |= {('caddy', *item) for item in serious(read(directory / 'live-caddy.json'))}
         current |= {('caddy', *item) for item in serious(read(Path(args.after) / 'built-caddy.json'))}
+    for base, identities in ((directory, previous), (Path(args.after), current)):
+        tool_report = base / 'operator-tools.json'
+        if tool_report.exists():
+            identities.update(('operator/' + Path(v['Target']).name, v['VulnerabilityID'], v['PkgName'])
+                              for v in vulnerabilities(read(tool_report)) if v['Severity'] in SERIOUS)
     repo_before = serious(read(directory / 'repository.json')) if (directory / 'repository.json').exists() else set()
     repo_after = serious(read(Path(args.after) / 'repository.json')) if (Path(args.after) / 'repository.json').exists() else set()
     if repo_after - repo_before:

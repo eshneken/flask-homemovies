@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 import host_reboot_guard as guard
 import oci_os_maintenance as osmh
+import oci_security_status as observation
 
 
 def load(name, path):
@@ -30,6 +31,20 @@ def load(name, path):
 
 player = load('build_player', 'python_app/build/fetch_player.py')
 installer = load('dependency_installer', 'python_app/build/install_dependencies.py')
+
+
+class LivePlatformTests(unittest.TestCase):
+    def test_unreviewed_actual_image_stops_before_creating_any_observation_access(self):
+        compute = Mock()
+        compute.get_instance.return_value.data = NS(compartment_id='test-compartment', lifecycle_state='RUNNING',
+            instance_options=NS(are_legacy_imds_endpoints_disabled=True), source_details=NS(image_id='test-image'))
+        compute.get_image.return_value.data = NS(display_name='unreviewed-image', operating_system='Oracle Linux', operating_system_version='9')
+        with patch.object(observation.oci.core, 'ComputeClient', return_value=compute), \
+             patch.object(observation.oci.object_storage, 'ObjectStorageClient') as storage, \
+             patch.object(observation, 'mask'):
+            with self.assertRaisesRegex(RuntimeError, 'platform image'):
+                observation.collect(dict(OCI_COMPARTMENT_OCID='test-compartment', OCI_INSTANCE_OCID='test-vm'), {}, Mock())
+            storage.assert_not_called()
 
 
 class HostRebootTests(unittest.TestCase):
