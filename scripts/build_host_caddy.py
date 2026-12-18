@@ -20,6 +20,18 @@ def command(args):
     subprocess.run(args, check=True)
 
 
+def install_binary(source, binary, original, capabilities):
+    """Atomically install or roll back even while an old executable is running."""
+    staged = binary.with_name('.caddy.security-new')
+    shutil.copyfile(source, staged)
+    os.chown(staged, original.st_uid, original.st_gid)
+    staged.chmod(stat.S_IMODE(original.st_mode))
+    if len(capabilities) == 2:
+        command(['/usr/sbin/setcap', capabilities[1], str(staged)])
+    os.replace(staged, binary)
+    command(['/usr/sbin/restorecon', str(binary)])
+
+
 def main():
     if os.geteuid() != 0:
         raise RuntimeError('Root required')
@@ -65,27 +77,13 @@ def main():
             shutil.copy2(binary, backup)
             backup.chmod(0o700)
             active = subprocess.run(['/usr/bin/systemctl', 'is-active', '--quiet', 'caddy']).returncode == 0
-            staged = binary.with_name('.caddy.security-new')
-            shutil.copyfile(root / 'caddy', staged)
-            staged.chmod(0o755)
-            os.chown(staged, original.st_uid, original.st_gid)
-            staged.chmod(stat.S_IMODE(original.st_mode))
-            if len(capabilities) == 2:
-                command(['/usr/sbin/setcap', capabilities[1], str(staged)])
-            os.replace(staged, binary)
-            command(['/usr/sbin/restorecon', str(binary)])
+            install_binary(root / 'caddy', binary, original, capabilities)
             try:
                 if active:
                     command(['/usr/bin/systemctl', 'restart', 'caddy'])
                     command(['/usr/bin/systemctl', 'is-active', '--quiet', 'caddy'])
             except Exception:
-                shutil.copyfile(backup, binary)
-                binary.chmod(0o755)
-                os.chown(binary, original.st_uid, original.st_gid)
-                binary.chmod(stat.S_IMODE(original.st_mode))
-                if len(capabilities) == 2:
-                    command(['/usr/sbin/setcap', capabilities[1], str(binary)])
-                command(['/usr/sbin/restorecon', str(binary)])
+                install_binary(backup, binary, original, capabilities)
                 command(['/usr/bin/systemctl', 'restart', 'caddy'])
                 raise
             RECORD.write_text(json.dumps({'source_sha256': source_hash, 'binary_sha256': hashlib.sha256(binary.read_bytes()).hexdigest()}))

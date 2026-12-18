@@ -221,3 +221,31 @@ class DnfPreflightTests(unittest.TestCase):
                 current['packages']['node_modules/video.js']['version'] = '8.24.3'; lock.write_text(json.dumps(current))
                 player.validate_change(lock, 'a' * 40)
                 with self.assertRaises(ValueError): player.validate_change(lock, 'main')
+
+
+class CaddyRecoveryTests(unittest.TestCase):
+    def test_install_and_rollback_keep_open_executable_inodes_unchanged(self):
+        import build_host_caddy as builder
+        with tempfile.TemporaryDirectory() as directory, patch.object(builder, 'command'), patch.object(builder.os, 'chown'):
+            root = Path(directory); binary = root / 'caddy'; binary.write_bytes(b'old-executable'); binary.chmod(0o750)
+            original = binary.stat(); candidate = root / 'candidate'; candidate.write_bytes(b'new-executable')
+            backup = root / 'backup'; backup.write_bytes(b'old-executable')
+            with binary.open('rb') as running_old:
+                builder.install_binary(candidate, binary, original, [])
+                self.assertEqual(running_old.read(), b'old-executable')
+                self.assertEqual(binary.read_bytes(), b'new-executable')
+            with binary.open('rb') as running_new:
+                builder.install_binary(backup, binary, original, [])
+                self.assertEqual(running_new.read(), b'new-executable')
+                self.assertEqual(binary.read_bytes(), b'old-executable')
+            self.assertEqual(binary.stat().st_mode & 0o777, 0o750)
+
+    def test_observation_cannot_report_a_patched_disk_binary_while_old_process_runs(self):
+        import host_security_status as status
+        with tempfile.TemporaryDirectory() as directory:
+            disk = Path(directory) / 'disk'; process = Path(directory) / 'process'
+            disk.write_bytes(b'old'); process.write_bytes(b'old')
+            self.assertEqual(len(status.verify_running_binary(disk, process)), 64)
+            disk.write_bytes(b'patched')
+            with self.assertRaisesRegex(RuntimeError, 'Running Caddy differs'):
+                status.verify_running_binary(disk, process)

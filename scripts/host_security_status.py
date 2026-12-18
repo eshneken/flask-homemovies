@@ -2,6 +2,7 @@
 """Narrow sudo read endpoint; emit sanitized security facts, never settings/secrets."""
 import datetime as dt
 import json
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -13,6 +14,13 @@ import urllib.request
 
 def output(args):
     return subprocess.check_output(args, text=True, stderr=subprocess.DEVNULL).strip()
+
+
+def verify_running_binary(binary, executable):
+    digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+    if hashlib.sha256(executable.read_bytes()).hexdigest() != digest:
+        raise RuntimeError('Running Caddy differs from the installed binary; restart/rollback incomplete')
+    return digest
 
 
 def main():
@@ -27,6 +35,10 @@ def main():
         raise RuntimeError('Running container image differs from its deployment record')
     services = {s: subprocess.run(['/usr/bin/systemctl', 'is-active', '--quiet', s]).returncode == 0
                 for s in ('home-movies', 'caddy', 'firewalld')}
+    pid = output(['/usr/bin/systemctl', 'show', '--property=MainPID', '--value', 'caddy'])
+    if not pid.isdecimal() or int(pid) <= 0:
+        raise RuntimeError('Caddy has no running main process')
+    state['caddy_binary_sha256'] = verify_running_binary(Path('/usr/bin/caddy'), Path('/proc') / pid / 'exe')
     state.update(image=image, kernel=os.uname().release, services=services,
                  installed_kernels=output(['/usr/bin/rpm', '-q', 'kernel-uek']).splitlines(),
                  caddy=output(['/usr/bin/caddy', 'version']).split()[0],

@@ -260,7 +260,7 @@ DEFAULT, FIPS disabled. Root free ~13.6 GiB, /boot ~1.2 GiB. Existing service
 restart and recovery configuration was inspected; no reboot, service restart or
 production package update was performed for this audit.
 
-Local validation: 140 unit tests at 96.01% coverage, 23 Terraform tests across all
+Local validation: 142 unit tests at 96.01% coverage, 23 Terraform tests across all
 three modules, a read-only live-state provider-compatibility plan with zero changes,
 validation/fmt, actionlint, public-file checks, ARM64 application/Caddy fresh
 builds, final-container health/local-assets/authorization smoke, dependency audits,
