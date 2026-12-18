@@ -56,7 +56,9 @@ jobs:
           set -euo pipefail
           image_repository="ghcr.io/${GITHUB_REPOSITORY,,}"
           printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          docker buildx build --pull --no-cache --platform linux/arm64 --provenance=mode=max --push \
+          docker buildx create --name home-movies-release --driver docker-container
+          trap 'docker buildx rm home-movies-release' EXIT
+          docker buildx build --builder home-movies-release --pull --no-cache --platform linux/arm64 --provenance=mode=max --push \
             --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --tag "$image_repository:$GITHUB_SHA" --metadata-file "$RUNNER_TEMP/image-metadata.json" python_app
