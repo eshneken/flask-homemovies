@@ -1,8 +1,8 @@
 # Direct dependencies and security floors. Compile requirements.txt; do not hand-edit it.
 Flask==3.1.3
 certifi>=2026.11.20
-Flask-QRcode==3.2
-b2sdk==2.13.1
+Flask-QRcode==3.2.2
+b2sdk==2.13.6
 gunicorn==26.2.0
 # This compatible SDK update permits the patched crypto stack.
 oci==2.195.0
