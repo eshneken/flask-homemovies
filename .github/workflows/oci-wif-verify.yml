@@ -2,7 +2,7 @@ name: Verify Home Movies OCI federation
 on:
   workflow_dispatch:
   push:
-    branches: ['**']
+    branches: ['main']
 permissions:
   contents: read
 concurrency:
@@ -10,20 +10,20 @@ concurrency:
   cancel-in-progress: false
 jobs:
   verify:
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         environment: [homemovies-production, homemovies-infrastructure]
-    # The repository-level opt-in supports testing a new workflow on a branch,
-    # before it exists on the default branch and can be manually dispatched.
-    if: startsWith(github.ref, 'refs/heads/') && (github.event_name == 'workflow_dispatch' || vars.ENABLE_HOME_MOVIES_WIF == 'true')
+    # Production credentials are never requested by feature branches.
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.ENABLE_HOME_MOVIES_WIF == 'true')
     environment: ${{ matrix.environment }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Refresh runner CA certificates
@@ -37,7 +37,7 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/home-movies-mask-venv"
           "$RUNNER_TEMP/home-movies-mask-venv/bin/python" -m pip --disable-pip-version-check install --no-deps -r python_app/requirements-bootstrap.txt
-          "$RUNNER_TEMP/home-movies-mask-venv/bin/python" -m pip install --quiet -r scripts/requirements-wif.txt
+          "$RUNNER_TEMP/home-movies-mask-venv/bin/python" -m pip install --require-hashes --quiet -r scripts/requirements-wif.txt
           "$RUNNER_TEMP/home-movies-mask-venv/bin/python" scripts/mask_configuration.py
       - uses: ./.github/actions/setup-oci-wif
         with:

@@ -272,3 +272,7 @@ contains no private library.
 For occasional host access and logs, follow [VM maintenance](docs/vm-maintenance.md).
 Application settings come from Vault; restart/deploy reloads the secret. SQLite
 loss requires viewers to sign in again and invalidates its stored shares/QR tokens.
+
+Security operations: [audit and findings](docs/security-audit-2026-12-18.md),
+[daily scanning, reviewed remediation and rollout](docs/security-maintenance.md).
+OS Management Hub remains the sole VM package updater.

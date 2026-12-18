@@ -10,15 +10,18 @@ Terraform and publishes/deploys immutable ARM64 images. Repository workflows and
 in GitHub environments; never hardcode tenancy identifiers, DNS names, contact
 addresses or credentials in these files.
 
+See [security maintenance](security-maintenance.md) for daily security workflows,
+CodeQL, dependency review, remaining GitHub settings and the approval-based rollout.
+
 ## Workflows and execution locations
 
 | Workflow file | Trigger and purpose | Cloud credentials |
 | --- | --- | --- |
 | `public-files.yml` | Every push/PR, manual runs and release calls: privacy/unit tests, ≥95% coverage, Terraform validation/mock tests | None |
-| `oci-wif-verify.yml` | Enabled branch pushes/manual runs: verify the production federation identity | Short-lived OCI session via WIF |
-| `oci-application-infra.yml` | Enabled `main` pushes affecting infrastructure/helpers, or manual runs on `main`: Terraform plan/apply | Infrastructure WIF identity |
-| `oci-app-deploy.yml` | Enabled `main` pushes/manual runs on `main`: shared checks, ARM64 tests/build, GHCR publish, VM deployment | GitHub job token for GHCR; deployment WIF identity for OCI |
-| `oci-os-maintenance.yml` | Hourly schedule/manual runs on `main`: check opt-in and UTC window, then conditionally reboot after successful OS patching | Infrastructure WIF identity, only after eligibility and window checks |
+| `oci-wif-verify.yml` | Enabled main pushes/manual runs on main: verify the production federation identity | Short-lived OCI session via WIF |
+| `oci-application-infra.yml` | Enabled `main` pushes affecting infrastructure/helpers, or manual runs on `main`: Terraform plan; apply only by explicit manual dispatch | Infrastructure WIF identity |
+| `oci-app-deploy.yml` | Enabled `main` pushes/manual runs on `main`: shared checks, ARM64 tests/build and GHCR publish; deployment only by explicit manual opt-in | GitHub job token for GHCR; deployment WIF identity for OCI |
+| `oci-os-maintenance.yml` | Hourly schedule/manual runs on `main`: check opt-in and Eastern window, then conditionally reboot after successful OS patching | Infrastructure WIF identity, only after eligibility and window checks |
 | `oci-infra-bootstrap.yml` | Explicitly enabled initial setup: establish IAM/state/Vault foundation | Temporary operator bootstrap session; disable outside setup |
 
 Terraform and builds run on GitHub-hosted runners. The image build runs on an
@@ -29,7 +32,7 @@ helper. That helper pulls the approved digest, atomically records it, restarts
 neither movies nor runtime authentication settings pass through the runner.
 Infrastructure changes, application deployment and eligible OS maintenance share
 the `home-movies-infrastructure` concurrency group. The maintenance eligibility
-job checks opt-in and the UTC window without acquiring that lock. Avoid manually
+job checks opt-in and the Eastern window without acquiring that lock. Avoid manually
 rebooting the VM while a release is running.
 
 ## 1. Prepare OCI identities and resources

@@ -4,6 +4,36 @@ hostname: homemovies-app
 package_update: true
 package_upgrade: true
 write_files:
+  - path: /usr/local/lib/home-movies-security/host_reboot_guard.py
+    owner: root:root
+    permissions: '0755'
+    encoding: b64
+    content: ${reboot_guard_b64}
+  - path: /usr/local/lib/home-movies-security/home_movies_security.py
+    owner: root:root
+    permissions: '0644'
+    encoding: b64
+    content: ${dnf_preflight_b64}
+  - path: /usr/local/lib/home-movies-security/build_host_caddy.py
+    owner: root:root
+    permissions: '0755'
+    encoding: b64
+    content: ${caddy_builder_b64}
+  - path: /usr/local/lib/home-movies-security/caddy-source.json
+    owner: root:root
+    permissions: '0600'
+    encoding: gz+b64
+    content: ${caddy_source_gz}
+  - path: /usr/local/lib/home-movies-security/host_security_status.py
+    owner: root:root
+    permissions: '0755'
+    encoding: b64
+    content: ${host_status_b64}
+  - path: /usr/local/lib/home-movies-security/install_security_tools.sh
+    owner: root:root
+    permissions: '0755'
+    encoding: b64
+    content: ${host_installer_b64}
   - path: /etc/dnf/plugins/post-transaction-actions.d/home-movies-network.action
     owner: root:root
     permissions: '0644'
@@ -84,7 +114,7 @@ write_files:
 runcmd:
   - [dnf, install, -y, podman, dnf-plugins-core, python3-dnf-plugin-post-transaction-actions, policycoreutils, firewalld]
   - [dnf, copr, enable, -y, '@caddy/caddy', epel-9-aarch64]
-  - [dnf, install, -y, caddy]
+  - [dnf, install, -y, '${caddy_package}']
   - [install, -d, -m, '0700', /etc/home-movies]
   - [install, -d, -o, '10001', -g, '10001', -m, '0700', /var/lib/home-movies/tokens]
   - [setsebool, -P, httpd_can_network_connect, '1']
@@ -99,4 +129,5 @@ runcmd:
   - [systemctl, restart, systemd-journald]
   - [systemctl, daemon-reload]
   - [systemctl, enable, home-movies]
+  - [bash, -c, '${security_install}']
   - [systemctl, enable, --now, caddy]

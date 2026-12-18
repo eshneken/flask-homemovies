@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "architecture": "linux/arm64",
+  "oci_image_display_name": "Oracle-Linux-9.8-aarch64-2026.09.18-0",
+  "oci_os": "Oracle Linux",
+  "oci_os_version": "9",
+  "caddy_version": "2.11.7",
+  "deployed_image_snapshot": "ghcr.io/eshneken/flask-homemovies@sha256:9fb97cc373a4ad44f8c061f269b30e17342b535880ec1b5f365426657f6d9daa",
+  "snapshot_observed_at": "2026-12-18",
+  "notes": "Snapshot is audit evidence, not deployment authority. Daily monitoring must check the actual host and current release artifact. OCI identifiers stay in protected Actions variables. Base image digests are reviewed in the Dockerfile."
+}

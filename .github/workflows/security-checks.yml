@@ -1,0 +1,45 @@
+name: Security artifact validation
+on:
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+concurrency:
+  group: security-artifacts-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  scan:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - name: Refresh runner CA trust
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --only-upgrade ca-certificates
+          sudo update-ca-certificates
+      - name: Install locked audit tools
+        run: |
+          python3 -m venv "$RUNNER_TEMP/audit-venv"
+          "$RUNNER_TEMP/audit-venv/bin/python" -m pip install --no-deps -r python_app/requirements-bootstrap.txt
+          "$RUNNER_TEMP/audit-venv/bin/python" -m pip install --require-hashes -r scripts/requirements-security.txt
+          echo "$RUNNER_TEMP/audit-venv/bin" >> "$GITHUB_PATH"
+      - name: Scan repository, all production and build-stage images, and dependency locks
+        id: scan
+        continue-on-error: true
+        run: python scripts/security_maintenance.py scan --build --output "$RUNNER_TEMP/security"
+      - name: Compare candidate to reviewed deployed snapshot without suppressions
+        if: always() && steps.scan.outcome != 'cancelled'
+        run: python scripts/security_policy.py "$RUNNER_TEMP/security"
+      - name: Upload redacted machine reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: security-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/security/*.json
+            ${{ runner.temp }}/security/*.md
+          if-no-files-found: error
+          retention-days: 14

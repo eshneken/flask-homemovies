@@ -4,6 +4,7 @@
 
 # Private deployment configuration, Terraform state/plans, and generated credentials
 .local/
+/python_app/build/cache/*.tgz
 .env.*
 !.env.example
 !.env.sample
@@ -43,6 +44,10 @@ __pycache__/
 # Distribution / packaging
 .Python
 build/
+!/python_app/build/
+!/python_app/build/*.py
+!/python_app/build/cache/
+!/python_app/build/cache/.gitkeep
 develop-eggs/
 dist/
 downloads/

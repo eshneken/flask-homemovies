@@ -19,7 +19,7 @@ ENV = dict(OCI_DEPLOYMENT_GROUP_OCID='test-deploy-group', OCI_TENANCY_OCID='test
            OCI_AVAILABILITY_DOMAIN='test-ad', OCI_IMAGE_OCID='test-image',
            APP_HOSTNAME='movies.example.com', ACME_EMAIL='admin@example.com',
            OCI_BASTION_CLIENT_CIDRS='["192.0.2.1/32", "198.51.100.0/23", "203.0.112.0/20"]', OCI_STATE_BUCKET_NAME='test-state',
-           GITHUB_REPOSITORY='example/home-movies')
+           GITHUB_REPOSITORY='example/home-movies', GITHUB_SHA='a' * 40)
 METADATA = dict(vault_ocid='test-vault', vault_key_ocid='test-key', runtime_dynamic_group_ocid='test-group')
 
 
@@ -108,12 +108,18 @@ class ApplicationInfrastructureTests(unittest.TestCase):
                            OCI_OSMH_UPDATES_ENABLED='false', OCI_OSMH_UPDATE_START='2030-01-01T06:17:00Z',
                            OCI_OSMH_UPDATE_RECURRING_RULE='FREQ=WEEKLY;INTERVAL=1',
                            OCI_OSMH_UPDATE_HOUR_UTC='6', OCI_OSMH_UPDATE_MINUTE_UTC='17')
-        for operation in ('plan', 'apply'):
+        for operation, enabled in (('plan', False), ('apply', False), ('plan', True)):
+            selected = dict(osmh_values, OCI_OSMH_UPDATES_ENABLED=str(enabled).lower())
             with tempfile.TemporaryDirectory() as temporary:
                 root, work = Path(temporary) / 'source', Path(temporary) / 'work'
                 module = root / 'infra' / 'application'
                 module.mkdir(parents=True); work.mkdir(); (root / 'scripts').mkdir()
-                (module / 'main.tf').write_text('test'); (root / 'scripts' / 'vm_deploy.py').write_text('test')
+                (module / 'main.tf').write_text('test')
+                for name in ('vm_deploy.py', 'host_security_status.py', 'install_security_tools.sh', 'build_host_caddy.py', 'home_movies_security.py', 'host_reboot_guard.py'):
+                    (root / 'scripts' / name).write_text('test')
+                (root / 'tools' / 'caddy').mkdir(parents=True)
+                (root / 'security').mkdir()
+                (root / 'security' / 'platform.json').write_text('{}')
                 identity, storage = Mock(), Mock()
                 identity.get_compartment.return_value.data = NS(name='test-home', lifecycle_state='ACTIVE')
                 storage.get_namespace.return_value.data = 'test-namespace'
@@ -131,19 +137,27 @@ class ApplicationInfrastructureTests(unittest.TestCase):
                         patch.object(infrastructure.oci.object_storage, 'ObjectStorageClient', return_value=storage), \
                         patch.object(infrastructure, 'bucket_exists', return_value=True), \
                         patch.object(infrastructure, 'read_metadata', return_value=METADATA), \
-                        patch.object(infrastructure, 'terraform', side_effect=terraform):
-                    self.assertEqual(infrastructure.run(dict(ENV, **osmh_values), root, work, operation)['creates'], 1)
+                        patch.object(infrastructure, 'terraform', side_effect=terraform), \
+                        patch.object(infrastructure, 'verify_osmh_enrollment'):
+                    self.assertEqual(infrastructure.run(dict(ENV, **selected), root, work, operation)['creates'], 1)
                 self.assertTrue((work / 'scripts' / 'vm_deploy.py').exists())
                 backend = json.loads((work / 'backend.json').read_text())
                 self.assertEqual(backend['key'], 'application/terraform.tfstate')
                 self.assertEqual(backend['auth'], 'SecurityToken')
                 self.assertEqual((work / 'backend.json').stat().st_mode & 0o777, 0o600)
                 self.assertEqual(calls[0][2]['TF_VAR_runtime_dynamic_group_ocid'], 'test-group')
-                for environment_name, value in osmh_values.items():
+                for environment_name, value in selected.items():
+                    if enabled and environment_name in ('OCI_OSMH_UPDATE_START', 'OCI_OSMH_UPDATE_HOUR_UTC', 'OCI_OSMH_UPDATE_MINUTE_UTC', 'OCI_OSMH_UPDATE_RECURRING_RULE'):
+                        continue
                     self.assertEqual(calls[0][2]['TF_VAR_' + environment_name.removeprefix('OCI_').lower()], value)
                 self.assertEqual(json.loads(calls[0][2]['TF_VAR_bastion_client_cidrs']),
                                  ['192.0.2.1/32', '198.51.100.0/23', '203.0.112.0/20'])
                 self.assertNotIn('TF_VAR_PASSWORD_HASH', calls[0][2])
+                if enabled:
+                    stamp = calls[0][2]['TF_VAR_osmh_update_start']
+                    self.assertTrue(stamp.endswith('Z'))  # Terraform's RFC3339 UTC guard rejects +00:00.
+                    self.assertEqual(calls[0][2]['TF_VAR_osmh_update_minute_utc'], '15')
+                    self.assertEqual(calls[0][2]['TF_VAR_osmh_update_recurring_rule'], 'FREQ=DAILY;INTERVAL=1')
                 if operation == 'plan':
                     storage.put_object.assert_not_called()
                     self.assertFalse(any(args[0] == 'apply' for _, args, _ in calls))

@@ -1,0 +1,200 @@
+name: Daily security maintenance
+on:
+  schedule:
+    - cron: '35 11 * * *' # Every day including weekends; after the Eastern reboot window.
+  workflow_dispatch:
+    inputs:
+      remediate:
+        description: Prepare a verified draft PR; never merge or deploy
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: home-movies-daily-security
+  cancel-in-progress: false
+jobs:
+  checks:
+    uses: ./.github/workflows/public-files.yml
+  observe:
+    if: github.ref == 'refs/heads/main'
+    environment: homemovies-infrastructure
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      image: ${{ steps.live.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - name: Refresh runner CA trust
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --only-upgrade ca-certificates
+          sudo update-ca-certificates
+      - name: Mask infrastructure settings
+        env:
+          OCI_PRIVATE_CONFIG_MASKS: ${{ secrets.OCI_PRIVATE_CONFIG_MASKS }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/mask"
+          "$RUNNER_TEMP/mask/bin/python" -m pip install --no-deps -r python_app/requirements-bootstrap.txt
+          "$RUNNER_TEMP/mask/bin/python" -m pip install --require-hashes -r scripts/requirements-wif.txt
+          "$RUNNER_TEMP/mask/bin/python" scripts/mask_configuration.py
+      - uses: ./.github/actions/setup-oci-wif
+        with:
+          domain-url: ${{ vars.OCI_WIF_DOMAIN_URL }}
+          client-id: ${{ vars.OCI_WIF_CLIENT_ID }}
+          client-secret: ${{ secrets.OCI_WIF_CLIENT_SECRET }}
+          audience: ${{ vars.OCI_WIF_AUDIENCE }}
+          service-user-ocid: ${{ vars.OCI_WIF_SERVICE_USER_OCID }}
+          tenancy-ocid: ${{ vars.OCI_TENANCY_OCID }}
+          region: ${{ vars.OCI_REGION }}
+          environment: homemovies-infrastructure
+      - name: Observe actual deployed image, kernel, services and patch state
+        id: live
+        env:
+          HM_GITHUB_ENVIRONMENT: homemovies-infrastructure
+          OCI_COMPARTMENT_OCID: ${{ vars.OCI_COMPARTMENT_OCID }}
+          APP_HOSTNAME: ${{ vars.APP_HOSTNAME }}
+          OCI_STATE_BUCKET_NAME: ${{ vars.OCI_STATE_BUCKET_NAME }}
+          OCI_INSTANCE_OCID: ${{ vars.OCI_INSTANCE_OCID }}
+        run: '"$HM_WIF_PYTHON" scripts/oci_security_status.py'
+      - name: Upload sanitized live facts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: live-security
+          path: ${{ runner.temp }}/live-security.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Remove ephemeral OCI credentials
+        if: always()
+        run: |
+          if [ -n "${HM_WIF_PYTHON:-}" ]; then
+            "$HM_WIF_PYTHON" scripts/oci_wif.py cleanup
+          fi
+  audit:
+    needs: [checks, observe]
+    if: always() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      patch: ${{ steps.patch.outputs.exists }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - name: Refresh runner CA trust
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --only-upgrade ca-certificates
+          sudo update-ca-certificates
+      - name: Install locked audit tools
+        run: |
+          python3 -m venv "$RUNNER_TEMP/audit"
+          "$RUNNER_TEMP/audit/bin/python" -m pip install --no-deps -r python_app/requirements-bootstrap.txt
+          "$RUNNER_TEMP/audit/bin/python" -m pip install --require-hashes -r scripts/requirements-security.txt
+          echo "$RUNNER_TEMP/audit/bin" >> "$GITHUB_PATH"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: needs.observe.result == 'success'
+        with:
+          name: live-security
+          path: ${{ runner.temp }}/live
+      - name: Audit source, dependencies, actual deployed image and fresh builds
+        id: baseline
+        continue-on-error: true
+        env:
+          DEPLOYED_IMAGE: ${{ needs.observe.outputs.image }}
+        run: |
+          extra=()
+          if [ -f "$RUNNER_TEMP/live/live-security.json" ]; then extra+=(--live-status "$RUNNER_TEMP/live/live-security.json"); fi
+          python scripts/security_maintenance.py scan --build --deployed-image "$DEPLOYED_IMAGE" "${extra[@]}" --output "$RUNNER_TEMP/before"
+      - name: Respect overlapping Dependabot PRs
+        id: overlap
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/security_pr.py overlap
+      - name: Prepare compatible supplemental security fixes
+        if: needs.observe.result == 'success' && needs.checks.result == 'success' && steps.overlap.outputs.overlap == 'false' && (github.event_name == 'schedule' || inputs.remediate)
+        id: prepare
+        run: python scripts/security_maintenance.py prepare --output "$RUNNER_TEMP/before"
+      - name: Test changed dependencies with the full offline suite
+        if: steps.prepare.outcome == 'success'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/candidate-tests"
+          "$RUNNER_TEMP/candidate-tests/bin/python" -m pip install --no-deps -r python_app/requirements-bootstrap.txt
+          "$RUNNER_TEMP/candidate-tests/bin/python" -m pip install --require-hashes -r scripts/requirements-test.txt
+          "$RUNNER_TEMP/candidate-tests/bin/python" -m coverage run -m unittest discover -s scripts -p 'test_*.py'
+          "$RUNNER_TEMP/candidate-tests/bin/python" -m coverage report
+      - name: Rebuild from fresh sources and rescan
+        if: steps.prepare.outcome == 'success' && success()
+        id: candidate
+        continue-on-error: true
+        env:
+          DEPLOYED_IMAGE: ${{ needs.observe.outputs.image }}
+        run: python scripts/security_maintenance.py scan --build --deployed-image "$DEPLOYED_IMAGE" --live-status "$RUNNER_TEMP/live/live-security.json" --output "$RUNNER_TEMP/after"
+      - name: Verify smoke tests and serious-vulnerability reduction
+        if: steps.candidate.outcome != 'skipped' && steps.prepare.outcome == 'success' && success()
+        run: |
+          python scripts/security_smoke.py
+          python scripts/security_policy.py "$RUNNER_TEMP/after"
+          python scripts/security_maintenance.py verify --output "$RUNNER_TEMP/before" --after "$RUNNER_TEMP/after"
+      - name: Record verified patch presence
+        if: success()
+        id: patch
+        run: |
+          if [ -s "$RUNNER_TEMP/after/verified.patch" ]; then echo exists=true >> "$GITHUB_OUTPUT"; fi
+      - name: Upload redacted before-and-after reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: daily-security-reports
+          path: |
+            ${{ runner.temp }}/before/*.json
+            ${{ runner.temp }}/before/*.md
+            ${{ runner.temp }}/after/*.json
+            ${{ runner.temp }}/after/*.md
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload only the verified patch for the publishing job
+        if: steps.patch.outputs.exists == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: verified-security-patch
+          path: |
+            ${{ runner.temp }}/after/verified.patch
+            ${{ runner.temp }}/after/pr-body.md
+          retention-days: 7
+      - name: Keep unresolved or incomplete daily findings actionable
+        if: always()
+        env:
+          OBSERVATION_RESULT: ${{ needs.observe.result }}
+        run: |
+          test "$OBSERVATION_RESULT" = success || { echo '::error::Live scan incomplete; reviewed snapshot was scanned instead.'; exit 1; }
+          if [ -f "$RUNNER_TEMP/after/summary.json" ]; then report="$RUNNER_TEMP/after"; else report="$RUNNER_TEMP/before"; fi
+          python scripts/security_policy.py "$report" --daily
+  draft-pr:
+    needs: audit
+    # The audit can remain red for unfixed issues while carrying a verified reduction.
+    if: always() && needs.audit.outputs.patch == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false, fetch-depth: 0}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: verified-security-patch
+          path: ${{ runner.temp }}/verified
+      - name: Create or refresh one draft PR and dispatch normal CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/security_pr.py publish --patch "$RUNNER_TEMP/verified/verified.patch" --body "$RUNNER_TEMP/verified/pr-body.md"

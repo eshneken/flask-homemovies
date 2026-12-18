@@ -26,7 +26,7 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Refresh runner CA certificates
@@ -40,12 +40,9 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/home-movies-mask-venv"
           "$RUNNER_TEMP/home-movies-mask-venv/bin/python" -m pip --disable-pip-version-check install --no-deps -r python_app/requirements-bootstrap.txt
-          "$RUNNER_TEMP/home-movies-mask-venv/bin/python" -m pip install --quiet -r scripts/requirements-wif.txt
+          "$RUNNER_TEMP/home-movies-mask-venv/bin/python" -m pip install --require-hashes --quiet -r scripts/requirements-wif.txt
           "$RUNNER_TEMP/home-movies-mask-venv/bin/python" scripts/mask_configuration.py
-      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd
-        with:
-          terraform_version: 1.15.5
-          terraform_wrapper: false
+      - uses: ./.github/actions/setup-terraform
       - uses: ./.github/actions/setup-oci-wif
         with:
           domain-url: ${{ vars.OCI_WIF_DOMAIN_URL }}
@@ -66,7 +63,7 @@ jobs:
         env:
           HM_GITHUB_ENVIRONMENT: homemovies-infrastructure
           ENABLE_HOME_MOVIES_APPLICATION_INFRA: ${{ vars.ENABLE_HOME_MOVIES_APPLICATION_INFRA }}
-          HOME_MOVIES_APPLICATION_OPERATION: ${{ inputs.operation || vars.HOME_MOVIES_APPLICATION_OPERATION }}
+          HOME_MOVIES_APPLICATION_OPERATION: ${{ github.event_name == 'workflow_dispatch' && inputs.operation || 'plan' }}
           OCI_TENANCY_OCID: ${{ vars.OCI_TENANCY_OCID }}
           OCI_COMPARTMENT_OCID: ${{ vars.OCI_COMPARTMENT_OCID }}
           OCI_COMPARTMENT_NAME: ${{ vars.OCI_COMPARTMENT_NAME }}

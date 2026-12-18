@@ -45,17 +45,14 @@ resource "oci_core_instance" "web" {
     OsmhProfile = oci_os_management_hub_profile.operating_system[0].id
   } : {}
   metadata = {
-    user_data = base64encode(templatefile("${path.module}/templates/cloud-init.yaml.tftpl", {
-      hostname                = var.hostname
-      acme_email              = var.acme_email
-      secret_ocid             = oci_vault_secret.runtime.id
-      deploy_helper_b64       = base64encode(file("${path.module}/../../scripts/vm_deploy.py"))
-      deploy_config_b64       = base64encode(jsonencode({ hostname = var.hostname, image_repository = var.image_repository }))
-      post_update_actions_b64 = base64encode(file("${path.module}/templates/home-movies-network.action"))
-    }))
+    user_data = base64gzip(local.cloud_init)
   }
   lifecycle {
     prevent_destroy = true
+    precondition {
+      condition     = data.oci_core_image.reviewed.display_name == local.security_platform.oci_image_display_name && data.oci_core_image.reviewed.operating_system == local.security_platform.oci_os && data.oci_core_image.reviewed.operating_system_version == local.security_platform.oci_os_version
+      error_message = "OCI_IMAGE_OCID must resolve to the reviewed Oracle Linux ARM64 platform image in security/platform.json."
+    }
     # Cloud-init is launch-only. Template edits must not replace a running host;
     # apply equivalent changes to existing hosts through reviewed maintenance.
     ignore_changes = [metadata["user_data"]]

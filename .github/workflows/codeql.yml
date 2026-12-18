@@ -1,0 +1,77 @@
+name: CodeQL and dependency review
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '35 11 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  upstream-advisories:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ghsas: ${{ steps.proof.outputs.ghsas }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - name: Revalidate explicit no-upstream-fix findings
+        id: proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/unfixed_advisories.py
+  codeql:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {language: python, build: none}
+          - {language: javascript-typescript, build: none}
+          - {language: actions, build: none}
+          - {language: go, build: manual}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: matrix.language == 'go'
+        with:
+          go-version-file: tools/caddy/go.mod
+          cache: false
+      - uses: github/codeql-action/init@1ae25a2e63a270ed588caaa7e9f2d4e9e29179c2 # v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build }}
+          queries: security-extended
+      - name: Extract the maintained Caddy source
+        if: matrix.language == 'go'
+        working-directory: tools/caddy
+        env: {GOTOOLCHAIN: local, CGO_ENABLED: '0', GOMAXPROCS: '2'}
+        run: go build -mod=readonly -o "$RUNNER_TEMP/caddy-codeql" .
+      - uses: github/codeql-action/analyze@1ae25a2e63a270ed588caaa7e9f2d4e9e29179c2 # v4
+        with:
+          category: /language:${{ matrix.language }}
+  dependency-review:
+    needs: upstream-advisories
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+          allow-ghsas: ${{ needs.upstream-advisories.outputs.ghsas }}
+          base-ref: ${{ github.event.pull_request.base.sha || 'main' }}
+          head-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fail-on-scopes: runtime, development, unknown

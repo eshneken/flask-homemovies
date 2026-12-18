@@ -1,4 +1,7 @@
 mock_provider "oci" {
+  mock_data "oci_core_image" {
+    defaults = { id = "test-image", display_name = "Oracle-Linux-9.8-aarch64-2026.09.18-0", operating_system = "Oracle Linux", operating_system_version = "9" }
+  }
   mock_resource "oci_os_management_hub_managed_instance_group" {
     defaults        = { id = "test-os-group" }
     override_during = plan
@@ -15,19 +18,20 @@ mock_provider "oci" {
   }
 }
 variables {
-  deployment_group_ocid = "test-deploy-group"
-  tenancy_ocid          = "test-tenancy"
-  compartment_ocid      = "test-compartment"
-  compartment_name      = "test-compartment-name"
-  region                = "us-ashburn-1"
-  availability_domain   = "test-ad"
-  image_ocid            = "test-image"
-  vault_ocid            = "test-vault"
-  vault_key_ocid        = "test-key"
-  hostname              = "movies.example.com"
-  acme_email            = "admin@example.com"
-  bastion_client_cidrs  = ["10.0.0.42/32"]
-  image_repository      = "ghcr.io/example/home-movies"
+  security_source_revision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  deployment_group_ocid    = "test-deploy-group"
+  tenancy_ocid             = "test-tenancy"
+  compartment_ocid         = "test-compartment"
+  compartment_name         = "test-compartment-name"
+  region                   = "us-ashburn-1"
+  availability_domain      = "test-ad"
+  image_ocid               = "test-image"
+  vault_ocid               = "test-vault"
+  vault_key_ocid           = "test-key"
+  hostname                 = "movies.example.com"
+  acme_email               = "admin@example.com"
+  bastion_client_cidrs     = ["10.0.0.42/32"]
+  image_repository         = "ghcr.io/example/home-movies"
 }
 override_data {
   target = data.oci_identity_compartment.application
