@@ -69,6 +69,8 @@ def create_app(settings, repository, token_store=None, clock=time.time):
 
     def valid_password():
         """Check submitted credentials using constant-time username and hashed password checks."""
+        if not store.allow_attempt('password-check', 20):
+            abort(429)
         return (secrets.compare_digest(request.form.get('username', '').encode(), settings['USERNAME'].encode())
                 and check_password_hash(settings['PASSWORD_HASH'], request.form.get('password', '')))
 
@@ -86,6 +88,12 @@ def create_app(settings, repository, token_store=None, clock=time.time):
         response.headers['Cache-Control'] = 'private, no-store'
         response.headers['Referrer-Policy'] = 'no-referrer'
         response.headers['X-Content-Type-Options'] = 'nosniff'
+        response.headers['X-Frame-Options'] = 'DENY'
+        response.headers['Content-Security-Policy'] = "frame-ancestors 'none'; base-uri 'self'; object-src 'none'"
+        if not local:
+            response.headers['Strict-Transport-Security'] = 'max-age=31536000'
+        if response.status_code == 429:
+            response.headers['Retry-After'] = '60'
         return response
 
     @app.context_processor
@@ -112,6 +120,8 @@ def create_app(settings, repository, token_store=None, clock=time.time):
                 return 'Invalid login.', 401
             establish_login()
             return redirect(url_for('home'))
+        if not store.allow_attempt('login-page', 30):
+            abort(429)
         owner = session.setdefault('qr_owner', secrets.token_urlsafe(32))
         previous = session.get('qr_token')
         if previous:

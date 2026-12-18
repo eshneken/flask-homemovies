@@ -4,6 +4,7 @@ import os
 import shutil
 import sys
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 import oci
@@ -98,6 +99,13 @@ def run(env, root, directory, operation):
     """
     settings = {key: require(env, name) for key, name in INPUTS.items()}
     settings.update(osmh_settings(env))
+    if settings['osmh_updates_enabled'] == 'true':
+        # A newly created job starts in the correct Eastern window. The single
+        # OSMH controller adjusts UTC recurrence across subsequent DST changes.
+        from oci_os_maintenance import next_patch_at
+        target = next_patch_at(datetime.now(timezone.utc))
+        settings.update(osmh_update_start=target.isoformat(), osmh_update_hour_utc=str(target.hour),
+                        osmh_update_minute_utc='15', osmh_update_recurring_rule='FREQ=DAILY;INTERVAL=1')
     settings['state_bucket_name'] = require(env, 'OCI_STATE_BUCKET_NAME')
     for name, value in settings.items():
         if name not in OSMH_INPUTS:
@@ -122,9 +130,13 @@ def run(env, root, directory, operation):
     shutil.copytree(root / 'infra' / 'application', module,
                     ignore=shutil.ignore_patterns('.terraform', '*.tfstate*', '*.tfplan'))
     (directory / 'scripts').mkdir()
-    shutil.copyfile(root / 'scripts' / 'vm_deploy.py', directory / 'scripts' / 'vm_deploy.py')
+    for name in ('vm_deploy.py', 'host_security_status.py', 'install_security_tools.sh', 'build_host_caddy.py', 'home_movies_security.py', 'host_reboot_guard.py'):
+        shutil.copyfile(root / 'scripts' / name, directory / 'scripts' / name)
+    shutil.copytree(root / 'security', directory / 'security')
+    shutil.copytree(root / 'tools' / 'caddy', directory / 'tools' / 'caddy')
     tf_env = dict(env, TF_IN_AUTOMATION='true', TF_VAR_oci_auth='SecurityToken',
                   TF_VAR_config_file_profile='HOMEMOVIES')
+    tf_env['TF_VAR_security_source_revision'] = require(env, 'GITHUB_SHA')
     for name in set(INPUTS) | set(OSMH_INPUTS).intersection(settings):
         tf_env['TF_VAR_' + name] = settings[name]
     for name in ('vault_ocid', 'vault_key_ocid', 'runtime_dynamic_group_ocid'):

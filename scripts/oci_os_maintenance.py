@@ -7,24 +7,72 @@ import sys
 import time
 import urllib.request
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 
 def in_window(env, now):
-    """Use a bounded UTC maintenance window, including windows across midnight."""
-    start = int(env.get('OCI_OSMH_REBOOT_HOUR_UTC') or '9')
-    duration = int(env.get('OCI_OSMH_REBOOT_WINDOW_HOURS') or '2')
-    if not 0 <= start <= 23 or not 1 <= duration <= 4:
-        raise ValueError('Invalid UTC maintenance window.')
-    return (now.hour - start) % 24 < duration
+    """Enforce [02:00,05:00) Eastern, including DST, regardless of legacy UTC vars."""
+    if now.tzinfo is None:
+        raise ValueError('An aware maintenance timestamp is required.')
+    local = now.astimezone(ZoneInfo('America/New_York'))
+    return 2 <= local.hour < 5
 
 
 def window_output(env, now):
     """Skip authentication outside the maintenance window."""
-    active = (env.get('OCI_OSMH_REBOOT_ENABLED') == 'true'
-              and env.get('OCI_OSMH_UPDATES_ENABLED') == 'true' and in_window(env, now))
+    active = env.get('OCI_OSMH_UPDATES_ENABLED') == 'true' and in_window(env, now)
     with open(env['GITHUB_OUTPUT'], 'a') as stream:
         stream.write('run=' + str(active).lower() + '\n')
     return 0
+
+
+def next_patch_at(now):
+    """Next 02:15 Eastern, using 03:15 when spring DST removes 02:15."""
+    zone = ZoneInfo('America/New_York')
+    local = now.astimezone(zone)
+    day = local.date()
+    for _ in range(2):
+        proposed = datetime.combine(day, datetime.min.time(), tzinfo=zone).replace(hour=2, minute=15)
+        # Round-trip through UTC to detect a nonexistent wall-clock time.
+        utc = proposed.astimezone(timezone.utc)
+        if utc.astimezone(zone).hour != 2:
+            proposed = proposed.replace(hour=3)
+            utc = proposed.astimezone(timezone.utc)
+        if utc > now:
+            return utc
+        day += timedelta(days=1)
+    raise ValueError('Unable to compute next patch window')
+
+
+def align_schedule(outputs, jobs, work, now, approved=False):
+    """Keep the one OSMH job on Eastern local time; no second package updater.
+
+    Terraform owns the job/target/content; this bounded controller owns its UTC
+    recurrence/hour and next execution. It runs only during approved maintenance.
+    """
+    if not approved and not in_window({}, now):
+        return 'schedule alignment deferred outside window'
+    identifier = outputs['osmh_update_job_ocid']
+    job = jobs.get_scheduled_job(identifier).data
+    if (job.compartment_id != outputs['compartment_ocid'] or job.managed_instance_ids != [outputs['instance_ocid']]
+            or job.managed_instance_group_ids or job.managed_compartment_ids
+            or [operation.operation_type for operation in job.operations] != ['UPDATE_ALL']):
+        raise ValueError('Refusing to reschedule an unexpected job')
+    # Let an imminent existing run finish rather than skipping it at migration.
+    if job.time_next_execution and now < job.time_next_execution < now + timedelta(hours=3):
+        return 'existing update is imminent; align after it finishes'
+    pending = work.list_work_requests(compartment_id=outputs['compartment_ocid'], resource_id=outputs['instance_ocid'],
+        status=['ACCEPTED', 'IN_PROGRESS', 'CANCELING'], limit=1).data.items
+    if pending:
+        return 'host operation active; schedule alignment deferred'
+    target = next_patch_at(now)
+    rule = f'FREQ=DAILY;INTERVAL=1;BYHOUR={target.hour};BYMINUTE=15;BYSECOND=0'
+    if job.recurring_rule == rule and job.time_next_execution == target:
+        return 'Eastern patch schedule already aligned'
+    import oci
+    jobs.update_scheduled_job(identifier, oci.os_management_hub.models.UpdateScheduledJobDetails(
+        recurring_rule=rule, time_next_execution=target))
+    return 'OSMH daily patch schedule aligned to 02:15 Eastern (03:15 spring fallback)'
 
 
 def healthy(hostname):
@@ -38,7 +86,7 @@ def healthy(hostname):
         return False
 
 
-def maintain(env, outputs, compute, managed, jobs, work, reboot_details, now):
+def maintain(env, outputs, compute, managed, jobs, work, request_reboot, now):
     """Fail closed on wrong targets, source drift, failed updates or concurrent jobs."""
     instance_id, compartment = outputs['instance_ocid'], outputs['compartment_ocid']
     target = compute.get_instance(instance_id).data
@@ -82,7 +130,7 @@ def maintain(env, outputs, compute, managed, jobs, work, reboot_details, now):
     if update.status != 'SUCCEEDED' or not update.time_finished:
         raise ValueError('The latest OS update has not succeeded; reboot deferred.')
     age = now - update.time_finished
-    max_age = timedelta(days=8) if env.get('OCI_OSMH_UPDATE_RECURRING_RULE', '').startswith('FREQ=WEEKLY;') else timedelta(hours=26)
+    max_age = timedelta(hours=26)  # This project requires daily updates; legacy variables cannot relax freshness.
     if age < timedelta(0) or age > max_age:
         raise ValueError('No recent successful OS update; reboot deferred.')
     if instance.time_last_boot and instance.time_last_boot >= update.time_finished:
@@ -98,20 +146,33 @@ def maintain(env, outputs, compute, managed, jobs, work, reboot_details, now):
     if not in_window(env, datetime.now(timezone.utc)):
         return 'maintenance window ended'
     token = hashlib.sha256((instance_id + update.id).encode()).hexdigest()
-    response = managed.reboot_managed_instance(instance_id, reboot_details,
-        if_match=record.headers['etag'], opc_retry_token=token)
-    reboot_id = response.headers['opc-work-request-id']
+    request_reboot(instance_id, if_match=record.headers['etag'], opc_retry_token=token)
     for _ in range(60):
-        result = work.get_work_request(reboot_id).data
-        if result.status in ('FAILED', 'CANCELED'):
-            raise ValueError('The managed reboot failed; inspect its private job log.')
-        if result.status == 'SUCCEEDED':
-            current = managed.get_managed_instance(instance_id).data
-            if (current.time_last_boot and current.time_last_boot > now
-                    and not current.is_reboot_required and healthy(env['APP_HOSTNAME'])):
-                return 'reboot completed; HTTPS healthy'
+        current = managed.get_managed_instance(instance_id).data
+        if (current.time_last_boot and current.time_last_boot > now
+                and not current.is_reboot_required and healthy(env['APP_HOSTNAME'])):
+            return 'reboot completed; HTTPS healthy'
         time.sleep(20)
-    raise ValueError('Reboot or post-reboot verification timed out.')
+    raise ValueError('Reboot or post-reboot verification timed out; host guard may have deferred it.')
+
+
+def queue_reboot(env, config, signer, instance_id, *, if_match, opc_retry_token):
+    """Request the fixed, root-owned host guard, never an unguarded cloud reboot."""
+    import oci
+    managed = oci.os_management_hub.ManagedInstanceClient(config, signer=signer)
+    if managed.get_managed_instance(instance_id).headers['etag'] != if_match:
+        raise ValueError('Managed instance changed during reboot preflight')
+    agent = oci.compute_instance_agent.ComputeInstanceAgentClient(config, signer=signer)
+    models = oci.compute_instance_agent.models
+    # Retry delivery within one workflow run; allow a later run to retry a
+    # deferred check. The fixed transient unit and host lock prevent overlap.
+    token = hashlib.sha256((opc_retry_token + env.get('GITHUB_RUN_ID', '') + env.get('GITHUB_RUN_ATTEMPT', '')).encode()).hexdigest()
+    agent.create_instance_agent_command(models.CreateInstanceAgentCommandDetails(
+        compartment_id=env['OCI_COMPARTMENT_OCID'], execution_time_out_in_seconds=120,
+        display_name='home-movies-guarded-reboot', target=models.InstanceAgentCommandTarget(instance_id=instance_id),
+        content=models.InstanceAgentCommandContent(
+            source=models.InstanceAgentCommandSourceViaTextDetails(text='#!/bin/sh\nset -eu\nsudo -n /usr/local/sbin/home-movies-reboot queue\n'),
+            output=models.InstanceAgentCommandOutputViaTextDetails())), opc_retry_token=token)
 
 
 def main():
@@ -121,6 +182,9 @@ def main():
         now = datetime.now(timezone.utc)
         if sys.argv[1:] == ['window']:
             return window_output(env, now)
+        if sys.argv[1:] not in ([], ['check'], ['align-schedule']):
+            raise ValueError('Choose check or align-schedule.')
+        schedule_only = sys.argv[1:] == ['align-schedule']
         from oci_wif import hosted_runner, require
         from oci_application_infra import client, verify_osmh_enrollment
         import oci
@@ -128,9 +192,10 @@ def main():
         if (env.get('GITHUB_REF') != 'refs/heads/main'
                 or env.get('GITHUB_EVENT_NAME') not in ('schedule', 'workflow_dispatch')
                 or env.get('HM_GITHUB_ENVIRONMENT') != 'homemovies-infrastructure'
-                or env.get('OCI_OSMH_REBOOT_ENABLED') != 'true'
                 or env.get('OCI_OSMH_UPDATES_ENABLED') != 'true'):
             raise ValueError('Use the opted-in protected maintenance workflow on main.')
+        if schedule_only and env.get('GITHUB_EVENT_NAME') != 'workflow_dispatch':
+            raise ValueError('Schedule-only changes require an approved manual dispatch.')
         config, signer = client(env)
         storage = oci.object_storage.ObjectStorageClient(config, signer=signer)
         namespace = storage.get_namespace().data
@@ -147,11 +212,14 @@ def main():
             {'address': f'oci_os_management_hub_software_source.vendor["{name}"]', 'values': {'id': identifier}}
             for name, identifier in outputs.get('osmh_ksplice_source_ocids', {}).items()]}}}
         verify_osmh_enrollment(plan, config, signer, {'osmh_updates_enabled': 'true'})
+        jobs = oci.os_management_hub.ScheduledJobClient(config, signer=signer)
+        work = oci.os_management_hub.WorkRequestClient(config, signer=signer)
+        print(align_schedule(outputs, jobs, work, now, approved=schedule_only))
+        if schedule_only or env.get('OCI_OSMH_REBOOT_ENABLED') != 'true':
+            return 0  # Schedule alignment never initiates a reboot.
         result = maintain(env, outputs, oci.core.ComputeClient(config, signer=signer),
-            oci.os_management_hub.ManagedInstanceClient(config, signer=signer),
-            oci.os_management_hub.ScheduledJobClient(config, signer=signer),
-            oci.os_management_hub.WorkRequestClient(config, signer=signer),
-            oci.os_management_hub.models.RebootManagedInstanceDetails(reboot_timeout_in_mins=20), now)
+            oci.os_management_hub.ManagedInstanceClient(config, signer=signer), jobs, work,
+            lambda *args, **kwargs: queue_reboot(env, config, signer, *args, **kwargs), now)
         print(result)
         return 0
     except Exception:

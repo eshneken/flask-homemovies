@@ -1,8 +1,14 @@
 name: Home Movies conditional overnight reboot
 on:
   workflow_dispatch:
+    inputs:
+      operation:
+        description: Check overnight maintenance, or align only the next future OSMH schedule
+        type: choice
+        default: check
+        options: [check, align-schedule]
   schedule:
-    # Hourly dispatch permits configurable UTC windows without editing this file.
+    # OSMH remains the sole updater; native guard enforces 02:00-05:00 Eastern at reboot execution.
     - cron: '23 * * * *'
 permissions:
   contents: read
@@ -15,17 +21,21 @@ jobs:
     outputs:
       run: ${{ steps.window.outputs.run }}
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Check opt-in and window without acquiring the infrastructure lock
         id: window
         env:
+          OSMH_OPERATION: ${{ inputs.operation || 'check' }}
           OCI_OSMH_REBOOT_ENABLED: ${{ vars.OCI_OSMH_REBOOT_ENABLED }}
           OCI_OSMH_UPDATES_ENABLED: ${{ vars.OCI_OSMH_UPDATES_ENABLED }}
-          OCI_OSMH_REBOOT_HOUR_UTC: ${{ vars.OCI_OSMH_REBOOT_HOUR_UTC }}
-          OCI_OSMH_REBOOT_WINDOW_HOURS: ${{ vars.OCI_OSMH_REBOOT_WINDOW_HOURS }}
-        run: python3 scripts/oci_os_maintenance.py window
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$OSMH_OPERATION" = align-schedule ]; then
+            echo run=true >> "$GITHUB_OUTPUT"
+          else
+            python3 scripts/oci_os_maintenance.py window
+          fi
   maintenance:
     needs: eligibility
     if: github.ref == 'refs/heads/main' && needs.eligibility.outputs.run == 'true'
@@ -40,18 +50,22 @@ jobs:
       id-token: write
     env:
       HM_GITHUB_ENVIRONMENT: homemovies-infrastructure
+      OSMH_OPERATION: ${{ inputs.operation || 'check' }}
       OCI_OSMH_REBOOT_ENABLED: ${{ vars.OCI_OSMH_REBOOT_ENABLED }}
       OCI_OSMH_UPDATES_ENABLED: ${{ vars.OCI_OSMH_UPDATES_ENABLED }}
-      OCI_OSMH_REBOOT_HOUR_UTC: ${{ vars.OCI_OSMH_REBOOT_HOUR_UTC }}
-      OCI_OSMH_REBOOT_WINDOW_HOURS: ${{ vars.OCI_OSMH_REBOOT_WINDOW_HOURS }}
       OCI_OSMH_UPDATE_RECURRING_RULE: ${{ vars.OCI_OSMH_UPDATE_RECURRING_RULE }}
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Check maintenance window before requesting credentials
         id: window
-        run: python3 scripts/oci_os_maintenance.py window
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$OSMH_OPERATION" = align-schedule ]; then
+            echo run=true >> "$GITHUB_OUTPUT"
+          else
+            python3 scripts/oci_os_maintenance.py window
+          fi
       - name: Refresh runner CA certificates
         if: steps.window.outputs.run == 'true'
         run: |
@@ -65,7 +79,7 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/home-movies-mask-venv"
           "$RUNNER_TEMP/home-movies-mask-venv/bin/python" -m pip --disable-pip-version-check install --no-deps -r python_app/requirements-bootstrap.txt
-          "$RUNNER_TEMP/home-movies-mask-venv/bin/python" -m pip install --quiet -r scripts/requirements-wif.txt
+          "$RUNNER_TEMP/home-movies-mask-venv/bin/python" -m pip install --require-hashes --quiet -r scripts/requirements-wif.txt
           "$RUNNER_TEMP/home-movies-mask-venv/bin/python" scripts/mask_configuration.py
       - uses: ./.github/actions/setup-oci-wif
         if: steps.window.outputs.run == 'true'
@@ -84,7 +98,7 @@ jobs:
           OCI_STATE_BUCKET_NAME: ${{ vars.OCI_STATE_BUCKET_NAME }}
           OCI_COMPARTMENT_OCID: ${{ vars.OCI_COMPARTMENT_OCID }}
           APP_HOSTNAME: ${{ vars.APP_HOSTNAME }}
-        run: '"$HM_WIF_PYTHON" scripts/oci_os_maintenance.py'
+        run: '"$HM_WIF_PYTHON" scripts/oci_os_maintenance.py "$OSMH_OPERATION"'
       - name: Remove ephemeral OCI credentials
         if: always()
         run: |

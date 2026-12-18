@@ -12,7 +12,7 @@ resource "oci_core_instance" "web" {
   }
   source_details {
     source_type             = "image"
-    source_id               = var.image_ocid
+    source_id               = data.oci_core_image.reviewed.id
     boot_volume_size_in_gbs = 50
   }
   create_vnic_details {
@@ -45,14 +45,7 @@ resource "oci_core_instance" "web" {
     OsmhProfile = oci_os_management_hub_profile.operating_system[0].id
   } : {}
   metadata = {
-    user_data = base64encode(templatefile("${path.module}/templates/cloud-init.yaml.tftpl", {
-      hostname                = var.hostname
-      acme_email              = var.acme_email
-      secret_ocid             = oci_vault_secret.runtime.id
-      deploy_helper_b64       = base64encode(file("${path.module}/../../scripts/vm_deploy.py"))
-      deploy_config_b64       = base64encode(jsonencode({ hostname = var.hostname, image_repository = var.image_repository }))
-      post_update_actions_b64 = base64encode(file("${path.module}/templates/home-movies-network.action"))
-    }))
+    user_data = base64gzip(local.cloud_init)
   }
   lifecycle {
     prevent_destroy = true

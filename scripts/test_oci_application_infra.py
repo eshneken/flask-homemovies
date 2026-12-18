@@ -19,7 +19,7 @@ ENV = dict(OCI_DEPLOYMENT_GROUP_OCID='test-deploy-group', OCI_TENANCY_OCID='test
            OCI_AVAILABILITY_DOMAIN='test-ad', OCI_IMAGE_OCID='test-image',
            APP_HOSTNAME='movies.example.com', ACME_EMAIL='admin@example.com',
            OCI_BASTION_CLIENT_CIDRS='["192.0.2.1/32", "198.51.100.0/23", "203.0.112.0/20"]', OCI_STATE_BUCKET_NAME='test-state',
-           GITHUB_REPOSITORY='example/home-movies')
+           GITHUB_REPOSITORY='example/home-movies', GITHUB_SHA='a' * 40)
 METADATA = dict(vault_ocid='test-vault', vault_key_ocid='test-key', runtime_dynamic_group_ocid='test-group')
 
 
@@ -113,7 +113,12 @@ class ApplicationInfrastructureTests(unittest.TestCase):
                 root, work = Path(temporary) / 'source', Path(temporary) / 'work'
                 module = root / 'infra' / 'application'
                 module.mkdir(parents=True); work.mkdir(); (root / 'scripts').mkdir()
-                (module / 'main.tf').write_text('test'); (root / 'scripts' / 'vm_deploy.py').write_text('test')
+                (module / 'main.tf').write_text('test')
+                for name in ('vm_deploy.py', 'host_security_status.py', 'install_security_tools.sh', 'build_host_caddy.py', 'home_movies_security.py', 'host_reboot_guard.py'):
+                    (root / 'scripts' / name).write_text('test')
+                (root / 'tools' / 'caddy').mkdir(parents=True)
+                (root / 'security').mkdir()
+                (root / 'security' / 'platform.json').write_text('{}')
                 identity, storage = Mock(), Mock()
                 identity.get_compartment.return_value.data = NS(name='test-home', lifecycle_state='ACTIVE')
                 storage.get_namespace.return_value.data = 'test-namespace'

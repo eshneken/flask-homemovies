@@ -2,7 +2,7 @@
 
 For automated Oracle Linux host patching, see [OS Management Hub](os-management.md).
 Its patch jobs exclude Caddy; a separate opt-in workflow reboots only when needed
-after successful patching, within the configured overnight window.
+after successful patching, within 02:00 inclusive to 05:00 exclusive America/New_York.
 
 Terraform creates the Bastion service in the application compartment; you create
 an expiring **session** when you need access. There is no extra bastion VM.
@@ -131,9 +131,13 @@ command and quote the path inside the ProxyCommand as well. Session creation doe
 not renew an existing session automatically. If it expires during maintenance,
 create a new one; changing the lifetime variable does not extend the old session.
 
+For current installation, diagnostics, Caddy updates, backup limitations and recovery,
+use [security maintenance](security-maintenance.md).
+
 ## 4. Patch the host and application trust stores
 
-Run host maintenance through the managed SSH session as `opc`:
+OSMH owns routine package updates. For separately approved manual maintenance,
+confirm no OSMH work is running, then use the managed SSH session as `opc`:
 
 ```bash
 sudo dnf update -y
@@ -142,7 +146,8 @@ rpm -q ca-certificates
 sudo dnf needs-restarting -r
 ```
 
-If a reboot is required, reboot during maintenance, reconnect and confirm
+If a reboot is required, use the guarded maintenance workflow only in the approved
+Eastern window; do not issue a direct daytime reboot. Reconnect and confirm
 `home-movies` and `caddy` are active and the public HTTPS health check succeeds.
 Host updates do not update the Python application container. Rebuild and deploy
 the application separately; the build refreshes its Debian certificates and

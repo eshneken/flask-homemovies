@@ -67,9 +67,12 @@ def validate_claims(token, env, now):
         claims = json.loads(base64.urlsafe_b64decode(parts[1] + '=' * (-len(parts[1]) % 4)))
         ref = require(env, 'GITHUB_REF')
         scheduled = env.get('GITHUB_EVENT_NAME') == 'schedule'
-        workflow = require(env, 'GITHUB_REPOSITORY') + '/.github/workflows/oci-os-maintenance.yml@refs/heads/main'
+        workflows = {require(env, 'GITHUB_REPOSITORY') + '/.github/workflows/' + name + '@refs/heads/main'
+                     for name in ('oci-os-maintenance.yml', 'security-maintenance.yml')}
         if scheduled and (ref != 'refs/heads/main' or env.get('HM_GITHUB_ENVIRONMENT') != 'homemovies-infrastructure'
-                          or claims.get('workflow_ref') != workflow):
+                          or claims.get('workflow_ref') not in workflows):
+            raise ValueError()
+        if env.get('HM_GITHUB_ENVIRONMENT') in ('homemovies-production', 'homemovies-infrastructure', 'homemovies-bootstrap') and ref != 'refs/heads/main':
             raise ValueError()
         if not ref.startswith('refs/heads/') or env.get('GITHUB_EVENT_NAME') not in ('push', 'workflow_dispatch', 'schedule'):
             raise ValueError()

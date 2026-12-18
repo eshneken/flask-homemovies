@@ -1,0 +1,11 @@
+name: Set up reviewed Terraform
+description: Install the pinned CLI with a reviewed architecture-specific SHA256.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        python3 scripts/security_maintenance.py install-terraform --output "$RUNNER_TEMP/reviewed-terraform"
+        echo "$RUNNER_TEMP/reviewed-terraform" >> "$GITHUB_PATH"
+    - shell: bash
+      run: terraform version

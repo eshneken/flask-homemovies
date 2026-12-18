@@ -21,6 +21,7 @@ class TokenStore:
             db.execute(f'PRAGMA max_page_count={max(16, max_bytes // size)}')
             db.execute('CREATE TABLE IF NOT EXISTS tokens (id TEXT PRIMARY KEY, kind TEXT NOT NULL, payload TEXT NOT NULL, expires REAL NOT NULL)')
             db.execute('CREATE INDEX IF NOT EXISTS token_expiry ON tokens(expires)')
+            db.execute('CREATE TABLE IF NOT EXISTS auth_budget (bucket TEXT PRIMARY KEY, used INTEGER NOT NULL, resets REAL NOT NULL)')
         Path(path).chmod(0o600)
         self.cleanup()
 
@@ -54,6 +55,26 @@ class TokenStore:
             db.execute('INSERT INTO tokens VALUES (?, ?, ?, ?)',
                        (self.digest(token), kind, json.dumps(payload), expiry))
         return token
+
+    def allow_attempt(self, bucket, limit, seconds=60):
+        """Bound expensive public auth work across workers with two fixed buckets.
+
+        This single-account app uses a global budget, avoiding spoofable proxy
+        headers and permanently locked accounts. It resets after one minute.
+        """
+        if bucket not in ('login-page', 'password-check'):
+            raise ValueError('Unknown authentication budget')
+        now = self.clock()
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT used, resets FROM auth_budget WHERE bucket=?', (bucket,)).fetchone()
+            if not row or row[1] <= now:
+                db.execute('INSERT OR REPLACE INTO auth_budget VALUES (?, 1, ?)', (bucket, now + seconds))
+            elif row[0] >= limit:
+                return False
+            else:
+                db.execute('UPDATE auth_budget SET used=used+1 WHERE bucket=?', (bucket,))
+        return True
 
     def get(self, token, kind):
         """Return payload and deadline only for a matching, unexpired token kind."""

@@ -1,0 +1,72 @@
+version: 2
+updates:
+  - package-ecosystem: pip
+    directories: [/python_app, /scripts]
+    schedule: {interval: daily, time: '11:00', timezone: America/New_York}
+    open-pull-requests-limit: 8
+    rebase-strategy: auto
+    groups:
+      python-security:
+        applies-to: security-updates
+        patterns: ['*']
+      python-compatible:
+        applies-to: version-updates
+        patterns: ['*']
+        update-types: [minor, patch]
+  - package-ecosystem: npm
+    directory: /python_app/frontend
+    schedule: {interval: daily, time: '11:00', timezone: America/New_York}
+    open-pull-requests-limit: 5
+    rebase-strategy: auto
+    groups:
+      player-security:
+        applies-to: security-updates
+        patterns: ['*']
+      player-compatible:
+        applies-to: version-updates
+        patterns: ['*']
+        update-types: [minor, patch]
+  - package-ecosystem: docker
+    directories: [/python_app, /tools/caddy]
+    schedule: {interval: daily, time: '11:00', timezone: America/New_York}
+    open-pull-requests-limit: 5
+    rebase-strategy: auto
+    ignore:
+      - dependency-name: python
+        update-types: [version-update:semver-major, version-update:semver-minor]
+      - dependency-name: golang
+        update-types: [version-update:semver-major, version-update:semver-minor]
+    groups:
+      base-compatible:
+        patterns: ['*']
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: {interval: daily, time: '11:00', timezone: America/New_York}
+    open-pull-requests-limit: 5
+    rebase-strategy: auto
+    groups:
+      actions:
+        patterns: ['*']
+  - package-ecosystem: terraform
+    directories: [/infra/application, /infra/foundation, /infra/iam-bootstrap]
+    schedule: {interval: daily, time: '11:00', timezone: America/New_York}
+    open-pull-requests-limit: 5
+    rebase-strategy: auto
+    groups:
+      providers-compatible:
+        patterns: ['*']
+        update-types: [minor, patch]
+  - package-ecosystem: gomod
+    directory: /tools/caddy
+    schedule: {interval: daily, time: '11:00', timezone: America/New_York}
+    open-pull-requests-limit: 5
+    rebase-strategy: auto
+    groups:
+      caddy-security:
+        applies-to: security-updates
+        patterns: ['*']
+      caddy-compatible:
+        applies-to: version-updates
+        patterns: ['*']
+        update-types: [minor, patch]

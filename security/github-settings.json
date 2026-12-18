@@ -1,0 +1,10 @@
+{
+  "require_public_repository": true,
+  "dependabot_alerts": true,
+  "dependabot_security_updates": true,
+  "secret_scanning": true,
+  "push_protection": true,
+  "actions_create_draft_prs": true,
+  "main_only_environments": ["homemovies-production", "homemovies-infrastructure", "homemovies-bootstrap"],
+  "production_reviewer": "repository-owner"
+}

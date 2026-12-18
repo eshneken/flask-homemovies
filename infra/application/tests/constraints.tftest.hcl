@@ -1,4 +1,8 @@
-mock_provider "oci" {}
+mock_provider "oci" {
+  mock_data "oci_core_image" {
+    defaults = { id = "test-image", display_name = "Oracle-Linux-9.8-aarch64-2026.09.18-0", operating_system = "Oracle Linux", operating_system_version = "9" }
+  }
+}
 override_resource {
   target          = oci_bastion_bastion.maintenance
   values          = { private_endpoint_ip_address = "192.0.2.10" }
@@ -10,19 +14,20 @@ override_resource {
   override_during = plan
 }
 variables {
-  deployment_group_ocid = "test-deploy-group"
-  tenancy_ocid          = "test-tenancy"
-  compartment_ocid      = "test-compartment"
-  compartment_name      = "test-compartment-name"
-  region                = "us-ashburn-1"
-  availability_domain   = "test-ad"
-  image_ocid            = "test-image"
-  vault_ocid            = "test-vault"
-  vault_key_ocid        = "test-key"
-  hostname              = "movies.example.com"
-  acme_email            = "admin@example.com"
-  bastion_client_cidrs  = ["192.0.2.1/32", "198.51.100.0/23", "203.0.112.0/20"]
-  image_repository      = "ghcr.io/example/home-movies"
+  security_source_revision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  deployment_group_ocid    = "test-deploy-group"
+  tenancy_ocid             = "test-tenancy"
+  compartment_ocid         = "test-compartment"
+  compartment_name         = "test-compartment-name"
+  region                   = "us-ashburn-1"
+  availability_domain      = "test-ad"
+  image_ocid               = "test-image"
+  vault_ocid               = "test-vault"
+  vault_key_ocid           = "test-key"
+  hostname                 = "movies.example.com"
+  acme_email               = "admin@example.com"
+  bastion_client_cidrs     = ["192.0.2.1/32", "198.51.100.0/23", "203.0.112.0/20"]
+  image_repository         = "ghcr.io/example/home-movies"
 }
 override_data {
   target = data.oci_identity_compartment.application
@@ -66,7 +71,7 @@ run "free_budget_and_private_host" {
     error_message = "Only NLB web and health traffic may enter the VM."
   }
   assert {
-    condition     = strcontains(base64decode(oci_core_instance.web.metadata.user_data), "127.0.0.1:5000:5000")
+    condition     = strcontains(local.cloud_init, "127.0.0.1:5000:5000")
     error_message = "The application container must bind only to loopback."
   }
   assert {
@@ -143,4 +148,19 @@ run "reject_wrong_compartment" {
     compartment_name = "different-compartment"
   }
   expect_failures = [oci_core_vcn.application]
+}
+run "reviewed_security_bootstrap" {
+  command = plan
+  assert {
+    condition     = length(oci_core_instance.web.metadata.user_data) < 31000 && startswith(oci_core_instance.web.metadata.user_data, "H4sI")
+    error_message = "Gzipped cloud-init must fit OCI metadata limits, including room for other keys."
+  }
+  assert {
+    condition     = strcontains(local.cloud_init, "install_security_tools.sh") && strcontains(local.cloud_init, "caddy-source.json") && !strcontains(local.cloud_init, "dnf-automatic")
+    error_message = "New VMs require the reviewed Caddy/status installer; OSMH is the sole OS updater."
+  }
+  assert {
+    condition     = !oci_core_instance.web.create_vnic_details[0].assign_public_ip && oci_core_instance.web.instance_options[0].are_legacy_imds_endpoints_disabled
+    error_message = "Security bootstrapping must preserve private access and IMDSv2."
+  }
 }

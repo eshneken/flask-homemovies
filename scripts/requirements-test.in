@@ -1,0 +1,3 @@
+-r ../python_app/requirements.in
+-r requirements-wif.in
+coverage==7.18.0

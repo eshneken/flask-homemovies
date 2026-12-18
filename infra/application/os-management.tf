@@ -125,5 +125,7 @@ resource "oci_os_management_hub_scheduled_job" "operating_system" {
   operations { operation_type = "UPDATE_ALL" }
   # The service advances this after every execution. Do not reset it to the
   # original start on unrelated applies; change hours/minutes via the rule.
-  lifecycle { ignore_changes = [time_next_execution] }
+  # The protected maintenance controller adjusts UTC recurrence for Eastern DST.
+  # Terraform retains ownership of job existence, target and package operations.
+  lifecycle { ignore_changes = [time_next_execution, recurring_rule] }
 }

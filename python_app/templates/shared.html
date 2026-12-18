@@ -4,7 +4,7 @@
 {% block navigation %}{% endblock %}
 {% block content %}
 <main class="page"><div class="shared-heading"><p class="eyebrow">Shared movie</p><h1>{{ video_name }}</h1></div>{% include '_player.html' %}</main>
-<script src="https://vjs.zencdn.net/8.10.0/video.min.js"></script>
+<script src="{{ url_for('static', filename='vendor/video.min.js') }}"></script>
 <script>
       var player = videojs('player', {fluid: true, enableSmoothSeeking: true, disablePictureInPicture: true});
       player.play();

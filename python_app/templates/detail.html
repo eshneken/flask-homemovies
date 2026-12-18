@@ -13,7 +13,7 @@
     </div>
   </div>
 </main>
-<script src="https://vjs.zencdn.net/8.10.0/video.min.js"></script>
+<script src="{{ url_for('static', filename='vendor/video.min.js') }}"></script>
 <script>
         var player = videojs('player', {fluid: true, enableSmoothSeeking: true, disablePictureInPicture: true});
         player.play();
