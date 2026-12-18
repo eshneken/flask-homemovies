@@ -3,7 +3,7 @@
 import argparse
 import json
 from pathlib import Path
-from security_maintenance import serious, vulnerabilities
+from security_maintenance import LOCKS, serious, vulnerabilities
 
 
 def evaluate(directory, daily=False):
@@ -35,9 +35,15 @@ def evaluate(directory, daily=False):
         print('::warning::Caddy still contains unfixed critical/high findings; see the complete binary scan report.')
     print(f'Remaining runtime critical/high identities: {len(remaining)}; new: {len(added)}; fix available: {len(fixed_available)}')
     if remaining:
-        print('::warning::Unfixed serious findings remain visible in reports. Daily maintenance stays failed until resolved; this PR gate checks regression and available fixes.')
-    daily_unresolved = daily and any(summary['counts'].get(key) for key in
-        ('HIGH', 'CRITICAL', 'UNKNOWN', 'HOST_VENDOR_HIGH', 'DEPENDENCY_ADVISORIES'))
+        print('::warning::Unfixed serious findings remain visible and non-blocking. This gate checks regression, completeness and available compatible fixes.')
+    baseline_fixable = [v for v in vulnerabilities(baseline) if v['Severity'] in ('HIGH', 'CRITICAL') and v.get('FixedVersion')]
+    dependency_fixable = False
+    for stem in LOCKS:
+        report = json.loads((directory / (stem.replace('/', '-') + '.json')).read_text())
+        dependency_fixable |= any(issue.get('fix_versions') for dependency in report.get('dependencies', []) for issue in dependency.get('vulns', []))
+    if any(summary['counts'].get(key) for key in ('HIGH', 'CRITICAL', 'UNKNOWN', 'HOST_VENDOR_HIGH')):
+        print('::warning::Review complete reports: accepted no-fix findings remain; the scan is not clean.')
+    daily_unresolved = daily and (baseline_fixable or summary['counts'].get('HOST_OS_PENDING') or dependency_fixable)
     if added or fixed_available or issues or secrets or builder_fixable or caddy_fixable or caddy_added or daily_unresolved:
         raise RuntimeError('Security policy requires remediation or explicit operator action; no findings suppressed')
 

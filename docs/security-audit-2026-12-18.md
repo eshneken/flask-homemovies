@@ -23,10 +23,11 @@ are in [the audit inventory](../security/audit-2026-12-18.json) and
 
 | Priority | Finding and applicability | Fix / disposition |
 | --- | --- | --- |
+| High, next OSMH cycle | Oracle RPM snapshot contains pending libxml2 fixes (five CVEs across libxml2/python3-libxml2). Kernel/tooling matches require running-versus-installed interpretation. | Existing OSMH job should install vendor errata overnight; verify the next job and rescan. No manual daytime update or reboot performed. |
 | High | Deployed Python image: 72 high package occurrences, including 21 with fix metadata. Old crypto/pyOpenSSL/urllib3 and Debian security revisions are present; actual vulnerable API use varies. | Fresh base/package rebuild, supported Python, hashed dependency updates, remove unused installer from runtime. Candidate: 51 high occurrences, all without supported distro fixes. Deployment approval pending. |
 | High | Host Caddy 2.11.7 embeds Go 1.26.7 and vulnerable x/net, go-jose and compression libraries; internet-facing reverse proxy warrants priority even though not every affected protocol/API is configured. | Reviewed Caddy 2.11.9 + Go 1.26.12 build, updated modules and fallback roots; 16 → 1 high occurrences. Native installer preserves service/TLS/ownership/SELinux and rolls back a failed restart. Not installed. |
 | High, vendor review | OCI unified-monitoring-agent 2.9.37 embeds running Ruby 3.3.13. Ruby's November advisories affect this upstream version. RPM changelog provides no backport evidence; cached Oracle repositories offer no replacement for this command-line-installed vendor package. The application compartment has no OCI log groups; custom log forwarding is not configured by this repository. | Obtain an Oracle-supported monitoring-agent update/backport confirmation, or separately approve disabling an unused Custom Logs Monitoring plugin. Do not replace Ruby inside a vendor package. Reachability through actual log/filter configuration remains unproven. |
-| High, tooling | Official Terraform/OCI provider executables contain flagged embedded Go modules. Latest compatible OCI provider 8.29.0 still has findings. | CLI updated to latest stable 1.17.3 with reviewed checksums; it too retains 7 high occurrences. Provider retains 28 high occurrences. Signed provider upgrades across major versions need compatibility review. No unsigned local provider/checksum bypass. Daily executable scans expose blockers. |
+| High, tooling | Official Terraform/OCI provider executables contain flagged embedded Go modules. Provider 8.29.0 has 28 high embedded-library findings. | CLI updated to latest stable 1.17.3 with reviewed checksums; it too retains 7 high occurrences. Signed provider 9.16.0 reduces its high occurrences to seven; all module tests and a read-only live-state plan pass with zero changes. Provider 10.0.0 was also scanned and offered no further serious reduction. Trivy retains eight high embedded-Go occurrences; all three vendor tools await further signed releases. No unsigned local provider/checksum bypass. Daily executable scans retain unresolved findings as warnings when no compatible vendor fix exists. |
 | High, operational control | Existing reboot schedule used a UTC window and could reboot after 05:00 Eastern; last observed boot was 05:04 Eastern. An asynchronous cloud reboot request cannot enforce a clock check at actual execution. | Fixed native root guard checks actual [02:00,05:00) Eastern immediately before reboot; DNF detection, lock and service checks. OSMH remains sole updater. Existing GitHub workflow change must not become active until helper rollout is approved and complete. |
 | Medium | No boot-volume backup found; independent B2 media backup/retention and restore evidence unavailable. SQLite contains disposable credentials, not media. | Confirm independent media retention and restore a non-sensitive sample. Separately review backup costs before enabling OCI backups. Rebuild VM via IaC; prefer invalidating token DB over restoring revoked tokens. |
 | Medium | Existing three GitHub environments lacked branch restrictions/reviewers; free security controls were disabled; push-triggered infra/app paths could apply/deploy. | Alerts, security updates, secret scanning/push protection enabled. Staged workflow main-only/manual deploy/apply gates; settings script proposes main-only environments + production reviewer, awaiting approval. |
@@ -38,7 +39,8 @@ No critical package findings were present in the initial production application 
 Caddy scans. Counts are **package/advisory occurrences**, not independent exploitable
 issues. Caddy's initial 16 high occurrences represent 12 unique IDs; the app's 72
 represent 29. Medium/low/unknown results remain in machine reports; no exception
-file or severity suppression hides them. Build stages and tools are counted
+scanner suppression hides them. The explicit, freshly verified no-fix allowance
+affects gating rather than detection or reporting. Build stages and tools are counted
 separately and must not be summed as unique production vulnerabilities.
 
 ## Image and artifact scan results
@@ -56,7 +58,7 @@ findings remain visible; these results are not clean scans.
 | Actual host Caddy before | 0 | 16 | 21 | 1 | 1 |
 | Candidate Caddy scratch artifact | 0 | 1 | 5 | 0 | 0 |
 | Caddy Go builder stage | 0 | 101 | 261 | 254 | 46 |
-| Latest CLI + compatible OCI provider binaries | 0 | 35 | 18 | 1 | 2 |
+| Latest CLI + reviewed OCI provider v9 + scanner binaries | 0 | 22 | 0 | 0 | 2 |
 
 The Go builder uses a supported Debian trixie image, current package upgrades,
 and removes unnecessary C toolchains, kernel headers and SSH before compilation.
@@ -67,6 +69,39 @@ but the latest official compatible signed releases do not incorporate all of the
 No custom unsigned provider or checksum override was introduced. Per-package
 versions, all severities and report digests are retained in the JSON/CSV inventory.
 No separate database/backup/ingress images are deployed.
+
+## Actual Oracle Linux RPM inventory
+
+A consistent SQLite RPM database backup was read through an expiring Bastion
+session, scanned privately and its temporary VM files deleted automatically.
+Trivy recognized Oracle Linux 9.9 and inventoried 817 package records (810 OS
+packages assessed). Vendor-aware results: **0 critical, 484 high, 5 medium**
+package occurrences, representing 84 distinct high IDs. Raw matches remain in
+the CSV; they are not equivalent to 484 exploitable running-host vulnerabilities.
+
+- **10 high occurrences / five CVEs** are libxml2 and python3-libxml2
+  CVE-2026-137067/137068/137072/137073/137075. Installed
+  `2.9.13-18.el9_9.1`, fixed `2.9.13-18.el9_9.2`; Oracle security updates are
+  available for the next existing OSMH window. This audit does not claim those
+  updates are already installed. Review the next OSMH transaction and rescan.
+- **176 high occurrences** concern the retained prior UEK `.7` kernel/modules,
+  fixed by the already-running `.7.1` or newer package. They matter if that older
+  rollback kernel is booted. Do not remove the only fallback before validating a
+  newer kernel and recovery plan; do not use an old kernel as a security rollback
+  without assessing its exposure.
+- **Eight high occurrences** are CVE-2026-145930 against the on-disk `.7.1`
+  kernel/modules. The actual running kernel is already patched by Ksplice to
+  effective `.7.2`, verified with the applied patch record. OSMH should still
+  install the `.7.2` packages so subsequent boots have the fix.
+- **290 high and five medium occurrences** are Oracle RHCK source-package
+  matches on installed headers/kernel-tools/perf bindings. The VM runs UEK, not
+  RHCK. Most describe kernel execution paths, so header/tool matches do not prove
+  those RHCK kernel defects execute here; retain the findings and install the
+  available Oracle tool/header updates through OSMH rather than hiding them.
+
+The installed Oracle system Python/crypto packages did not produce additional
+high matches in this vendor-aware OS scan. This does not cover every vendor agent's
+embedded language packages: the separately observed Ruby issue remains open.
 
 ## Versions and CVEs
 
@@ -86,10 +121,10 @@ No separate database/backup/ingress images are deployed.
 | Caddy x/net / go-jose v4 | 0.59.0 / 4.1.5 | 0.64.0 / 4.1.6 |
 | Caddy compress | 1.20.1 | 1.20.2 |
 | Video.js browser | 8.10.0 CDN | Supported v8 8.24.2, locked and locally served |
-| Terraform CLI / OCI provider | CLI 1.15.9 audited; provider 8.29.0 | CLI 1.17.3 / compatible provider 8.29.0 |
+| Terraform CLI / OCI provider | CLI 1.15.9 audited; provider 8.29.0 | CLI 1.17.3 / compatible provider 9.16.0 |
 | Trivy / audit tooling | Previously absent | 0.77.0 / pip-audit 2.10.1 / uv 0.14.0 |
 
-Prepared image fixes cover CVE-2026-136270 (glibc), CVE-2026-107494 and
+Prepared image fixes cover the system-package instances of CVE-2026-136270 (glibc), CVE-2026-107494 and
 CVE-2026-124709 (OpenSSL), CVE-2026-124851 (zstd), CVE-2026-150246 (shadow),
 CVE-2026-85091 (zlib), CVE-2026-69247 / CVE-2026-69249 /
 GHSA-537c-gmf6-5ccf (cryptography), CVE-2026-27459 (pyOpenSSL),
@@ -115,6 +150,27 @@ Primary references: [Debian glibc](https://security-tracker.debian.org/tracker/C
 [Go JOSE upstream](https://github.com/go-jose/go-jose/security/advisories/GHSA-mgcc-cww5-fp2q),
 [Ruby upstream](https://www.ruby-lang.org/en/news/2026/11/18/multiple-vulnerabilities-in-regexp-and-string/),
 [Oracle monitoring-agent updates](https://docs.oracle.com/en-us/iaas/Content/Monitoring/Tasks/install-agent.htm).
+
+## Embedded OpenSSL: independent of the system package
+
+The real final wheel reports **cryptography 50.0.2 / embedded OpenSSL 4.0.3**,
+while Python's stdlib TLS uses the patched **system OpenSSL 3.5.10**. Updating the
+system library does not replace the wheel's embedded copy. Daily scans now record
+both versions for the actual deployed image and candidate.
+
+OpenSSL's [4.0 advisory index](https://www.openssl-library.org/news/vulnerabilities-4.0/)
+lists moderate/low issues fixed in 4.0.4, including ECH, oversized ASN.1 and QUIC
+paths. Those features are not configured by this application: Caddy provides TLS
+using Go, and application HTTP clients do not enable OpenSSL ECH or QUIC. No
+untrusted large-DER upload path was found. This is contextual review, not proof
+that every upstream low/moderate issue is unreachable.
+
+The current OCI SDK 2.195.0 declares `cryptography<51`; latest cryptography 51.0.1
+therefore cannot be substituted without violating its supported dependency range.
+This SDK-bound residual is retained for follow-up, without claiming the wheel's
+OpenSSL is fully current. Monitor SDK/cryptography updates and review the embedded
+version artifacts; do not override the SDK constraint to make a scanner clean.
+These manual upstream findings are additional to the Trivy package counts above.
 
 ## Remaining Debian findings: contextual review, no suppression
 
@@ -204,8 +260,9 @@ DEFAULT, FIPS disabled. Root free ~13.6 GiB, /boot ~1.2 GiB. Existing service
 restart and recovery configuration was inspected; no reboot, service restart or
 production package update was performed for this audit.
 
-Local validation: full unit tests and coverage, all three Terraform module mock
-tests/validation/fmt, actionlint, public-file checks, ARM64 application/Caddy fresh
+Local validation: 140 unit tests at 96.01% coverage, 23 Terraform tests across all
+three modules, a read-only live-state provider-compatibility plan with zero changes,
+validation/fmt, actionlint, public-file checks, ARM64 application/Caddy fresh
 builds, final-container health/local-assets/authorization smoke, dependency audits,
 Trivy source/config/secret scans, every build stage, binary scans and SBOMs.
 Final exact counts and CI links are recorded in the machine inventory and PR.
@@ -225,7 +282,7 @@ helpers, an approved real OSMH transaction exercising the DNF hook, actual next
 Eastern execution after alignment, final published digest scan, production login/
 media/share behavior after deployment, and overnight reboot/recovery. B2 independent
 backup restore, full vendor agent dependency inventory, authenticated active
-penetration testing and major OCI-provider compatibility remain untested. Worker
+penetration testing and production execution using the new OCI provider remain untested. Worker
 replacement/OKE tests are not applicable and no VM replacement was attempted.
 
 Follow [the step-by-step rollout and recovery runbook](security-maintenance.md).
@@ -236,3 +293,14 @@ proceeded, so it is snapshot evidence and does not certify the final commit.
 Current-commit CI and final artifact scans provide the implementation validation.
 No independent reviewer or Daybreak supplemental scan was used. Usage totals were
 still provisional at completion and account allowance was not observed.
+
+
+## Owner-approved handling of no-fix findings
+
+The owner explicitly directed that unavailable upstream fixes must not block
+progress. These findings remain in the CSV, SBOMs, GitHub warnings and all counts;
+CI does not label them clean. The go-jose v3 dependency-review allowance is exact,
+version-scoped and freshly revalidated against upstream; it expires automatically
+when a compatible release/fix appears, and does not permit an unpatched v4 module.
+Incomplete scans, newly introduced serious regressions and available compatible
+fixes remain blocking. No production change was authorized by this policy update.

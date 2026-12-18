@@ -1,6 +1,6 @@
 mock_provider "oci" {
   mock_data "oci_core_image" {
-    defaults = { id = "test-image", display_name = "Oracle-Linux-9.8-aarch64-2026.09.18-0", operating_system = "Oracle Linux", operating_system_version = "9" }
+    defaults = { id = "synthetic-data-id", display_name = "Oracle-Linux-9.8-aarch64-2026.09.18-0", operating_system = "Oracle Linux", operating_system_version = "9" }
   }
 }
 override_resource {
@@ -35,6 +35,10 @@ override_data {
 }
 run "free_budget_and_private_host" {
   command = plan
+  assert {
+    condition     = oci_core_instance.web.source_details[0].source_id == var.image_ocid
+    error_message = "Use the actual reviewed image OCID, not a data source's synthetic Terraform ID."
+  }
   assert {
     condition     = contains(oci_identity_policy.runtime.statements, "Allow group id test-deploy-group to read instance-agent-command-execution-family in compartment id test-compartment")
     error_message = "Deployment may read execution results only in its application compartment."
@@ -163,4 +167,13 @@ run "reviewed_security_bootstrap" {
     condition     = !oci_core_instance.web.create_vnic_details[0].assign_public_ip && oci_core_instance.web.instance_options[0].are_legacy_imds_endpoints_disabled
     error_message = "Security bootstrapping must preserve private access and IMDSv2."
   }
+}
+
+run "unreviewed_platform_image_rejected" {
+  command = plan
+  override_data {
+    target = data.oci_core_image.reviewed
+    values = { display_name = "unreviewed-image", operating_system = "Oracle Linux", operating_system_version = "9" }
+  }
+  expect_failures = [oci_core_instance.web]
 }

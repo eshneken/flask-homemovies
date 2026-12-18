@@ -12,7 +12,7 @@ resource "oci_core_instance" "web" {
   }
   source_details {
     source_type             = "image"
-    source_id               = data.oci_core_image.reviewed.id
+    source_id               = var.image_ocid
     boot_volume_size_in_gbs = 50
   }
   create_vnic_details {
@@ -49,6 +49,10 @@ resource "oci_core_instance" "web" {
   }
   lifecycle {
     prevent_destroy = true
+    precondition {
+      condition     = data.oci_core_image.reviewed.display_name == local.security_platform.oci_image_display_name && data.oci_core_image.reviewed.operating_system == local.security_platform.oci_os && data.oci_core_image.reviewed.operating_system_version == local.security_platform.oci_os_version
+      error_message = "OCI_IMAGE_OCID must resolve to the reviewed Oracle Linux ARM64 platform image in security/platform.json."
+    }
     # Cloud-init is launch-only. Template edits must not replace a running host;
     # apply equivalent changes to existing hosts through reviewed maintenance.
     ignore_changes = [metadata["user_data"]]

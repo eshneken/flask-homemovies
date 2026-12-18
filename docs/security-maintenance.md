@@ -23,13 +23,21 @@ this project deliberately does not install or configure dnf-automatic. See the
 | `oci-os-maintenance.yml` | Hourly at minute 23; aligns OSMH's next run to 02:15 Eastern and conditionally requests a guarded reboot |
 | OSMH | Daily OS/Ksplice updates; Eastern alignment controlled by the hourly workflow; source refresh can lag 24 hours |
 
-GitHub scheduling is approximate. Daily reports distinguish incomplete scans from
-findings and clean results. Unfixed high/critical findings keep daily maintenance
-failed even when no compatible patch exists. The PR gate permits pre-existing
-unfixed findings, blocks new serious findings and fixable serious findings, and
-retains the full reports; it does not assert zero vulnerabilities. Unknown severity
-also prevents a clean daily result. Review raw JSON, SBOM and summary artifacts.
-No severity filter or ignore file hides findings.
+GitHub scheduling is approximate. Reports distinguish incomplete scans, findings
+and clean results. **Verified no-upstream-fix findings are non-blocking**, as
+requested by the owner; successful CI with warnings is not a clean scan. Available
+compatible serious fixes, new serious regressions, exposed credentials, unsafe
+configuration and incomplete coverage still block. Pending available Oracle
+security advisories keep daily maintenance actionable until the OSMH cycle applies
+them. Unknown severity and vendor-binary library findings remain visible for review.
+
+`security/unfixed-advisories.json` records the precise go-jose v3 allowance.
+`scripts/unfixed_advisories.py` freshly checks the authoritative GitHub advisory
+and the latest compatible Go release on each PR and daily CodeQL run. The allowance
+ends if a patch or new compatible version appears, and cannot excuse an outdated
+v4 sibling. API failure fails closed. Dependency review receives only this verified
+allowance; Trivy reports and audit counts retain the finding. No blanket severity
+filter, alert dismissal or scanner ignore file is used.
 
 The protected observation job uses WIF and a fixed, read-only host helper. A
 short-lived write-only PAR transfers a bounded report to one random object in the
@@ -53,13 +61,15 @@ A changed `security-rebuild.json` records the complete package-set fingerprint
 and Caddy source fingerprint, allowing OS rebuild-only fixes to propose a real
 PR even under unchanged tags. If that exact change already exists in main, the
 workflow reports deployment pending rather than producing a duplicate PR. Major
-upgrades, incompatible constraints and no-fix findings require manual review.
+upgrades and incompatible constraints require manual review. No-fix findings remain
+visible without blocking otherwise verified remediation.
 
 ## Initial rollout: approved changes only
 
 1. Review the PR and the audit's unresolved findings. Check every normal CI run,
-   including dependency review; a newly declared upstream Caddy dependency may
-   expose an existing, unpatched high finding. Do not add a suppression to pass it.
+   including dependency review and the fresh upstream proof for any accepted
+   no-fix finding. The existing Caddy v3 advisory stays in full reports; future
+   compatible fixes and vulnerable v4 versions are not waived.
 2. Review the free GitHub settings plan locally:
 
    ```bash
@@ -131,8 +141,9 @@ upgrades, incompatible constraints and no-fix findings require manual review.
    `OCI_OSMH_UPDATE_MINUTE_UTC`, and initial-start variables are not timing controls
    for this controller. Keep `OCI_OSMH_UPDATE_RECURRING_RULE=FREQ=DAILY;INTERVAL=1`.
 9. Dispatch **Daily security maintenance**, initially `remediate=false`. Confirm the
-   live observation, every scanner, each SBOM and reports complete. Unresolved highs
-   should leave the daily result red and actionable. Then enable draft preparation.
+   live observation, every scanner, each SBOM and reports complete. No-fix findings
+   produce visible warnings. Incomplete scans and available fixes not yet installed
+   remain red and actionable. Then enable draft preparation.
    If PR creation is disallowed, fix the reviewed repository setting rather than
    adding a broad PAT. Bot PRs explicitly dispatch tests, artifact scan and CodeQL.
 10. Review the fresh application image's published digest scan, SBOM and provenance.
@@ -244,10 +255,21 @@ The prebuilt Video.js bundle is SHA512-verified against the npm lock and served
 locally. A transitive-only npm lock edit does **not** rebuild an upstream prebuilt
 bundle: CI rejects that misleading change. Upgrade the supported Video.js release
 or record the upstream blocker. The app runtime has no npm, pip, compiler or source
-Go modules. Full package SBOMs and fresh advisory databases remain required.
+Go modules. The scan also executes a network-isolated, read-only application
+container to inventory stdlib SSL and cryptography's separate embedded OpenSSL.
+Review those artifacts against vendor advisories; a patched system libssl does
+not replace an older SDK-constrained wheel bundle. Full package SBOMs and fresh advisory databases remain required.
 
 For administrative CIDR changes use the dedicated infrastructure plan/apply
 workflow and `OCI_BASTION_CLIENT_CIDRS` in `homemovies-infrastructure`; no rebuild or
 VM recreation is needed. Keep HTTPS public, HTTP only for redirect/ACME, health
 ports private, and verify access before removing an old CIDR. The obsolete singular
 `OCI_BASTION_CLIENT_CIDR` variable is not consumed and can be deleted.
+
+
+Provider 9.16.0 was selected after all module tests and a read-only plan against a
+private copy of actual state showed zero changes. It fixes embedded-library
+findings from v8; provider 10 offered no further serious reduction. Do not downgrade
+providers after a future state-schema upgrade without reviewing the protected
+state bucket's retained versions and a rollback plan. No remote state was changed
+by the compatibility check.

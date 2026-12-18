@@ -11,12 +11,6 @@ variable "security_source_revision" {
 }
 data "oci_core_image" "reviewed" {
   image_id = var.image_ocid
-  lifecycle {
-    postcondition {
-      condition     = self.display_name == local.security_platform.oci_image_display_name && self.operating_system == local.security_platform.oci_os && self.operating_system_version == local.security_platform.oci_os_version
-      error_message = "OCI_IMAGE_OCID must resolve to the reviewed Oracle Linux ARM64 platform image in security/platform.json."
-    }
-  }
 }
 
 locals {

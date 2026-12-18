@@ -134,6 +134,23 @@ def vulnerabilities(document):
             for v in r.get('Vulnerabilities', [])]
 
 
+def embedded_versions(image):
+    """Inspect the actual wheel's SSL, independently of the system libssl RPM/deb."""
+    if not re.fullmatch(r'ghcr\.io/[a-z0-9_.-]+/[a-z0-9_.-]+@sha256:[a-f0-9]{64}|home-movies-security:candidate', image):
+        raise ValueError('Require a reviewed application image')
+    program = ('import json,ssl,sys,cryptography,certifi; '
+        'from cryptography.hazmat.backends.openssl.backend import backend; '
+        'print(json.dumps(dict(python=sys.version.split()[0], system_ssl=ssl.OPENSSL_VERSION, '
+        'cryptography=cryptography.__version__, embedded_ssl=backend.openssl_version_text(), certifi=certifi.__version__)))')
+    result = call(['docker', 'run', '--rm', '--network=none', '--read-only', '--cap-drop=ALL',
+        '--pids-limit=64', '--memory=256m', '--entrypoint', 'python', image, '-c', program],
+        capture_output=True, text=True, timeout=120)
+    facts = json.loads(result.stdout)
+    if set(facts) != {'python', 'system_ssl', 'cryptography', 'embedded_ssl', 'certifi'} or not all(isinstance(v, str) and len(v) < 100 for v in facts.values()):
+        raise RuntimeError('Embedded-library inventory incomplete')
+    return facts
+
+
 def serious(document):
     return {(v['VulnerabilityID'], v['PkgName']) for v in vulnerabilities(document)
             if v['Severity'] in SERIOUS}
@@ -152,7 +169,8 @@ def summary_text(state):
     """Public summaries contain fixed labels and numeric counters, never matches."""
     labels = {'CRITICAL': 'Critical', 'HIGH': 'High', 'MEDIUM': 'Medium', 'LOW': 'Low',
               'UNKNOWN': 'Unknown', 'SECRET': 'Credential detections',
-              'HOST_VENDOR_HIGH': 'Vendor runtime findings', 'DEPENDENCY_ADVISORIES': 'Dependency advisories'}
+              'HOST_VENDOR_HIGH': 'Vendor runtime findings', 'HOST_OS_PENDING': 'Pending Oracle security advisories',
+              'DEPENDENCY_ADVISORIES': 'Dependency advisories'}
     status = {'incomplete': 'incomplete', 'findings': 'findings', 'clean': 'clean'}[state['status']]
     lines = ['# Security audit', '', 'Status: **' + status + '**', '']
     # Construct each count from numeric digits only. Do not serialize arbitrary
@@ -234,6 +252,8 @@ def scan(args):
         write(directory / 'live-caddy.cdx.json', caddy_bom(live))
         execute('live-caddy', ['sbom', directory / 'live-caddy.cdx.json'])
         write(directory / 'live-host.json', live)
+        if live.get('available_security_advisories'):
+            state['counts']['HOST_OS_PENDING'] = len(live['available_security_advisories'])
         for runtime in live.get('vendor_runtimes', []):
             if runtime['name'] == 'ruby':
                 from packaging.version import Version
@@ -247,6 +267,11 @@ def scan(args):
     references = list(dict.fromkeys([args.deployed_image or configuration['deployed_image_snapshot'], *args.image]))
     for index, image in enumerate(references):
         execute('image-' + str(index), ['image', '--platform', configuration['architecture'], '--scanners', 'vuln', '--list-all-pkgs', image])
+        if index == 0:
+            try:
+                write(directory / 'deployed-embedded-versions.json', embedded_versions(image))
+            except Exception as error:
+                state['errors'].append('deployed embedded libraries: ' + type(error).__name__)
     if args.build:
         try:
             # Audit the exact CLI/provider executables used by infrastructure CI.
@@ -256,15 +281,24 @@ def scan(args):
             operator.mkdir(exist_ok=True)
             terraform = install_terraform(operator)
             shutil.copyfile(tool, operator / 'trivy')
+            (operator / 'trivy').chmod(0o755)
             with (directory / 'operator-tools-init.log').open('w') as log:
-                call([terraform, '-chdir=infra/application', 'init', '-backend=false', '-input=false', '-lockfile=readonly'], stdout=log, stderr=subprocess.STDOUT)
+                for module in ('foundation', 'application', 'iam-bootstrap'):
+                    call([terraform, '-chdir=infra/' + module, 'init', '-backend=false', '-input=false', '-lockfile=readonly'], stdout=log, stderr=subprocess.STDOUT)
+                    for operation in ('validate', 'test'):
+                        call([terraform, '-chdir=infra/' + module, operation], stdout=log, stderr=subprocess.STDOUT)
             providers = list((ROOT / 'infra/application/.terraform/providers').glob('**/terraform-provider-oci*'))
             if not providers:
                 raise RuntimeError('OCI provider executable missing')
             for provider in providers:
                 if provider.is_file():
                     shutil.copyfile(provider, operator / provider.name)
-            execute('operator-tools', ['rootfs', '--scanners', 'vuln', '--list-all-pkgs', operator])
+                    (operator / provider.name).chmod(0o755)
+            tool_report = execute('operator-tools', ['rootfs', '--scanners', 'vuln', '--list-all-pkgs', operator])
+            observed = {Path(result['Target']).name for result in (tool_report or {}).get('Results', []) if result.get('Packages')}
+            expected = {'terraform', 'trivy'} | {provider.name for provider in providers if provider.is_file()}
+            if not expected <= observed:
+                raise RuntimeError('Executable inventory incomplete; never treat an unrecognized binary as clean')
             for target, tag in (('player', 'home-movies-security:player'), (None, 'home-movies-security:candidate')):
                 command = ['docker', 'buildx', 'build', '--pull', '--no-cache', '--load', '--platform', configuration['architecture'], '-t', tag]
                 if target:
@@ -272,6 +306,7 @@ def scan(args):
                 with (directory / ('build-' + (target or 'runtime') + '.log')).open('w') as log:
                     call(command + ['python_app'], stdout=log, stderr=subprocess.STDOUT)
                 execute('built-' + (target or 'runtime'), ['image', '--platform', configuration['architecture'], '--scanners', 'vuln', '--list-all-pkgs', tag])
+            write(directory / 'candidate-embedded-versions.json', embedded_versions('home-movies-security:candidate'))
             with (directory / 'sbom.log').open('w') as log:
                 call([tool, 'image', '--format', 'cyclonedx', '--output', directory / 'application.cdx.json', 'home-movies-security:candidate'], stdout=log, stderr=subprocess.STDOUT)
             with (directory / 'build-caddy.log').open('w') as log:
@@ -450,7 +485,7 @@ def verify(args):
     write(ROOT / 'python_app/security-rebuild.json', {'schema': 1, 'reason': 'Verified security rebuild',
           'package_set_sha256': package_fingerprint(after), 'caddy_source_sha256': caddy_source_fingerprint()})
     body = 'Verified security remediation (draft; never auto-merged or deployed).\n\n'
-    body += f'Final ARM64 runtime critical/high identities: {len(previous)} → {len(current)}.\n\nRemoved:\n'
+    body += f'Critical/high component identities (ARM64 application, Caddy and operator binaries): {len(previous)} → {len(current)}.\n\nRemoved:\n'
     body += '\n'.join('- ' + component + ': ' + cve + ' — ' + package for component, cve, package in sorted(removed))
     body += '\n\nRemaining:\n' + ('\n'.join('- ' + component + ': ' + cve + ' — ' + package for component, cve, package in sorted(current)) or 'None')
     body += '\n\nRebuilt with fresh bases and OS updates; full offline CI, container smoke and vulnerability comparison must pass before this artifact is accepted. Detailed before/after reports are attached to the workflow run.\n'

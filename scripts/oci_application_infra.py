@@ -104,7 +104,7 @@ def run(env, root, directory, operation):
         # OSMH controller adjusts UTC recurrence across subsequent DST changes.
         from oci_os_maintenance import next_patch_at
         target = next_patch_at(datetime.now(timezone.utc))
-        settings.update(osmh_update_start=target.isoformat(), osmh_update_hour_utc=str(target.hour),
+        settings.update(osmh_update_start=target.isoformat().replace('+00:00', 'Z'), osmh_update_hour_utc=str(target.hour),
                         osmh_update_minute_utc='15', osmh_update_recurring_rule='FREQ=DAILY;INTERVAL=1')
     settings['state_bucket_name'] = require(env, 'OCI_STATE_BUCKET_NAME')
     for name, value in settings.items():

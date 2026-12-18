@@ -12,6 +12,19 @@ concurrency:
   group: codeql-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  upstream-advisories:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ghsas: ${{ steps.proof.outputs.ghsas }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - name: Revalidate explicit no-upstream-fix findings
+        id: proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/unfixed_advisories.py
   codeql:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -48,6 +61,7 @@ jobs:
         with:
           category: /language:${{ matrix.language }}
   dependency-review:
+    needs: upstream-advisories
     if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -57,6 +71,7 @@ jobs:
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: high
+          allow-ghsas: ${{ needs.upstream-advisories.outputs.ghsas }}
           base-ref: ${{ github.event.pull_request.base.sha || 'main' }}
           head-ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fail-on-scopes: runtime, development, unknown
