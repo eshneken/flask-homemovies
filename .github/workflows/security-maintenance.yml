@@ -24,8 +24,6 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    outputs:
-      image: ${{ steps.live.outputs.image }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {persist-credentials: false}
@@ -107,12 +105,10 @@ jobs:
       - name: Audit source, dependencies, actual deployed image and fresh builds
         id: baseline
         continue-on-error: true
-        env:
-          DEPLOYED_IMAGE: ${{ needs.observe.outputs.image }}
         run: |
           extra=()
           if [ -f "$RUNNER_TEMP/live/live-security.json" ]; then extra+=(--live-status "$RUNNER_TEMP/live/live-security.json"); fi
-          python scripts/security_maintenance.py scan --build --deployed-image "$DEPLOYED_IMAGE" "${extra[@]}" --output "$RUNNER_TEMP/before"
+          python scripts/security_maintenance.py scan --build "${extra[@]}" --output "$RUNNER_TEMP/before"
       - name: Respect overlapping Dependabot PRs
         id: overlap
         env:
@@ -134,9 +130,7 @@ jobs:
         if: steps.prepare.outcome == 'success' && success()
         id: candidate
         continue-on-error: true
-        env:
-          DEPLOYED_IMAGE: ${{ needs.observe.outputs.image }}
-        run: python scripts/security_maintenance.py scan --build --deployed-image "$DEPLOYED_IMAGE" --live-status "$RUNNER_TEMP/live/live-security.json" --output "$RUNNER_TEMP/after"
+        run: python scripts/security_maintenance.py scan --build --live-status "$RUNNER_TEMP/live/live-security.json" --output "$RUNNER_TEMP/after"
       - name: Verify smoke tests and serious-vulnerability reduction
         if: steps.candidate.outcome != 'skipped' && steps.prepare.outcome == 'success' && success()
         run: |

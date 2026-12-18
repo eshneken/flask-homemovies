@@ -208,6 +208,18 @@ def caddy_bom(status):
             'dependencies': [{'ref': 'host-caddy', 'dependsOn': ['live-caddy']}, {'ref': 'live-caddy', 'dependsOn': dependencies}]}
 
 
+def observed_image(live, explicit, snapshot):
+    if live is None:
+        return explicit or snapshot
+    image = live.get('image', '')
+    repository = snapshot.split('@', 1)[0]
+    if not re.fullmatch(re.escape(repository) + r'@sha256:[a-f0-9]{64}', image):
+        raise ValueError('Live report lacks a valid image digest for the reviewed repository')
+    if explicit and explicit != image:
+        raise ValueError('Requested image does not match the verified live observation')
+    return image
+
+
 def scan(args):
     directory = Path(args.output).resolve()
     directory.mkdir(parents=True, exist_ok=True)
@@ -247,8 +259,8 @@ def scan(args):
                 shutil.copyfile(path, target)
         execute('repository', ['fs', '--scanners', 'vuln,misconfig,secret', '--include-dev-deps', source])
     configuration = read(ROOT / 'security/platform.json')
-    if args.live_status:
-        live = read(args.live_status)
+    live = read(args.live_status) if args.live_status else None
+    if live is not None:
         write(directory / 'live-caddy.cdx.json', caddy_bom(live))
         execute('live-caddy', ['sbom', directory / 'live-caddy.cdx.json'])
         write(directory / 'live-host.json', live)
@@ -264,7 +276,7 @@ def scan(args):
                     state['counts']['HOST_VENDOR_HIGH'] = state['counts'].get('HOST_VENDOR_HIGH', 0) + 1
                 elif not floor:
                     state['counts']['UNKNOWN'] = state['counts'].get('UNKNOWN', 0) + 1
-    references = list(dict.fromkeys([args.deployed_image or configuration['deployed_image_snapshot'], *args.image]))
+    references = list(dict.fromkeys([observed_image(live, args.deployed_image, configuration['deployed_image_snapshot']), *args.image]))
     for index, image in enumerate(references):
         execute('image-' + str(index), ['image', '--platform', configuration['architecture'], '--scanners', 'vuln', '--list-all-pkgs', image])
         if index == 0:

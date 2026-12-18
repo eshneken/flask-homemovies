@@ -207,3 +207,14 @@ class NoFixAcceptanceTests(unittest.TestCase):
             with self.assertRaises(RuntimeError): policy.evaluate(directory)
             summary['status'] = 'incomplete'; security.write(directory / 'summary.json', summary)
             with self.assertRaises(RuntimeError): policy.evaluate(directory)
+
+
+class ObservedImageTests(unittest.TestCase):
+    def test_live_artifact_never_falls_back_to_reviewed_snapshot(self):
+        snapshot = 'ghcr.io/example/app@sha256:' + 'a' * 64
+        live = {'image': 'ghcr.io/example/app@sha256:' + 'b' * 64}
+        self.assertEqual(security.observed_image(live, '', snapshot), live['image'])
+        self.assertEqual(security.observed_image(None, '', snapshot), snapshot)
+        for observed, explicit in (({}, ''), (live, snapshot), ({'image': 'other/image:latest'}, '')):
+            with self.assertRaises(ValueError):
+                security.observed_image(observed, explicit, snapshot)
