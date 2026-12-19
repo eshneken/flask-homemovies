@@ -249,3 +249,36 @@ class CaddyRecoveryTests(unittest.TestCase):
             disk.write_bytes(b'patched')
             with self.assertRaisesRegex(RuntimeError, 'Running Caddy differs'):
                 status.verify_running_binary(disk, process)
+
+
+class KspliceInventoryTests(unittest.TestCase):
+    def test_missing_package_list_is_refreshed_once_then_verified(self):
+        import host_security_status as status
+        missing = status.subprocess.CalledProcessError(
+            1, ['ksplice'], output='Unable to read the package list.')
+        with patch.object(status.subprocess, 'check_output',
+                          side_effect=[missing, 'Effective kernel version is 6.12.0-1.el9uek\n']) as show, \
+             patch.object(status.subprocess, 'run') as refresh:
+            self.assertEqual(status.ksplice_effective_kernel(), '6.12.0-1.el9uek')
+            self.assertEqual(show.call_count, 2)
+            self.assertEqual(refresh.call_args.args[0], ['/usr/sbin/uptrack-upgrade', '-n'])
+            self.assertTrue(refresh.call_args.kwargs['check'])
+
+    def test_refresh_failure_remains_incomplete(self):
+        import host_security_status as status
+        missing = status.subprocess.CalledProcessError(
+            1, ['ksplice'], output='Unable to read the package list.')
+        with patch.object(status.subprocess, 'check_output', side_effect=missing) as show, \
+             patch.object(status.subprocess, 'run', side_effect=status.subprocess.TimeoutExpired('uptrack-upgrade', 120)):
+            with self.assertRaisesRegex(RuntimeError, 'after package list refresh'):
+                status.ksplice_effective_kernel()
+            show.assert_called_once()
+
+    def test_other_ksplice_errors_do_not_trigger_refresh(self):
+        import host_security_status as status
+        failure = status.subprocess.CalledProcessError(1, ['ksplice'], output='Unexpected error')
+        with patch.object(status.subprocess, 'check_output', side_effect=failure), \
+             patch.object(status.subprocess, 'run') as refresh:
+            with self.assertRaisesRegex(RuntimeError, 'kernel inventory failed'):
+                status.ksplice_effective_kernel()
+            refresh.assert_not_called()
