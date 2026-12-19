@@ -198,6 +198,11 @@ sudo cloud-init status --long
 sudo journalctl -u cloud-final.service -b
 ```
 
+After a kernel reboot, Ksplice can report a missing package list. The host
+status helper refreshes it once with Oracle's list-only `uptrack-upgrade -n`
+command, then checks the effective kernel again. If inventory still fails, the
+workflow reports incomplete live coverage. OSMH continues to own patching.
+
 The authoritative next update execution is in **OS Management Hub → Scheduled
 jobs → home-movies-os-updates** (convert displayed zone to America/New_York).
 There is deliberately no dnf-automatic timer to inspect. GitHub's next minute-23

@@ -16,6 +16,26 @@ def output(args):
     return subprocess.check_output(args, text=True, stderr=subprocess.DEVNULL).strip()
 
 
+def ksplice_effective_kernel():
+    show = ['/usr/bin/ksplice', 'kernel', 'show']
+    try:
+        result = subprocess.check_output(show, text=True, stderr=subprocess.STDOUT, timeout=30)
+    except subprocess.CalledProcessError as error:
+        if 'Unable to read the package list.' not in error.output:
+            raise RuntimeError('Ksplice kernel inventory failed') from None
+        try:
+            # Oracle's list-only command initializes the package list for a new kernel.
+            subprocess.run(['/usr/sbin/uptrack-upgrade', '-n'], check=True, timeout=120,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            result = subprocess.check_output(show, text=True, stderr=subprocess.STDOUT, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            raise RuntimeError('Ksplice kernel inventory failed after package list refresh') from None
+    effective = re.search(r'^Effective kernel version is ([a-zA-Z0-9._-]+)$', result, re.M)
+    if not effective:
+        raise RuntimeError('Ksplice effective kernel version missing')
+    return effective[1]
+
+
 def verify_running_binary(binary, executable):
     digest = hashlib.sha256(binary.read_bytes()).hexdigest()
     if hashlib.sha256(executable.read_bytes()).hexdigest() != digest:
@@ -47,9 +67,7 @@ def main():
     if pending not in (0, 1):
         raise RuntimeError('Reboot detection incomplete')
     state['reboot_pending'] = pending == 1
-    livepatch = output(['/usr/bin/ksplice', 'kernel', 'show'])
-    effective = re.search(r'Effective kernel version is ([a-zA-Z0-9._-]+)', livepatch)
-    state['ksplice_effective_kernel'] = effective[1] if effective else None
+    state['ksplice_effective_kernel'] = ksplice_effective_kernel()
     advisory_text = output(['/usr/bin/dnf', '--cacheonly', 'updateinfo', 'list', '--security', '--available'])
     state['available_security_advisories'] = sorted(set(re.findall(r'ELSA-[0-9]+-[0-9]+', advisory_text)))
     state['packages'] = output(['/usr/bin/rpm', '-qa', '--queryformat', '%{NAME} %{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\\n']).splitlines()
