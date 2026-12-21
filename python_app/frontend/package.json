@@ -3,5 +3,5 @@
   "private": true,
   "version": "1.0.0",
   "description": "Locally served browser player; no Node server in production",
-  "dependencies": {"video.js": "^8.24.2"}
+  "dependencies": {"video.js": "^10.10.0"}
 }
