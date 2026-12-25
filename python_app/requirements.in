@@ -5,7 +5,7 @@ Flask-QRcode==3.2.2
 b2sdk==2.13.6
 gunicorn==27.0.1
 # This compatible SDK update permits the patched crypto stack.
-oci==2.195.0
+oci==2.195.1
 cryptography>=50.0.2,<51
 pyOpenSSL>=26.5.1,<27
 urllib3>=2.8.1,<3
