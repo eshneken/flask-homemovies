@@ -31,13 +31,11 @@ configuration and incomplete coverage still block. Pending available Oracle
 security advisories keep daily maintenance actionable until the OSMH cycle applies
 them. Unknown severity and vendor-binary library findings remain visible for review.
 
-`security/unfixed-advisories.json` records the precise go-jose v3 allowance.
-`scripts/unfixed_advisories.py` freshly checks the authoritative GitHub advisory
-and the latest compatible Go release on each PR and daily CodeQL run. The allowance
-ends if a patch or new compatible version appears, and cannot excuse an outdated
-v4 sibling. API failure fails closed. Dependency review receives only this verified
-allowance; Trivy reports and audit counts retain the finding. No blanket severity
-filter, alert dismissal or scanner ignore file is used.
+The Caddy candidate uses the Smallstep dependency update adopted upstream to
+remove `go-jose/v3` (CVE-2026-116587). Its previous dependency-review allowance
+has been retired. Live scans continue to report any vulnerable deployed binary
+until the replacement is installed. The [Caddy dependency update](https://github.com/caddyserver/caddy/pull/8551)
+keeps Caddy on the current release while updating its embedded dependencies.
 
 The protected observation job uses WIF and a fixed, read-only host helper. A
 short-lived write-only PAR transfers a bounded report to one random object in the
